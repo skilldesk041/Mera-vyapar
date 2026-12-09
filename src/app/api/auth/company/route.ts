@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { setSessionCookie } from "@/lib/auth";
 import { hydrateDbFromFirestore } from "@/lib/db";
@@ -8,7 +9,7 @@ import {
 } from "@/lib/company-service";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
-export async function POST(req: NextRequest) {
+async function _POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
     const rl = checkRateLimit(`auth:company:${ip}`, 25, 60_000);
@@ -99,3 +100,5 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: isAuthErr ? 401 : 400 });
   }
 }
+
+export const POST = withTelemetry(_POST);

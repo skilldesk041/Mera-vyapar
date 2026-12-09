@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import QRCode from "qrcode";
 import { getDb, withFirestoreFlush } from "@/lib/db";
 import { NextResponse } from "next/server";
@@ -11,7 +12,7 @@ import {
   type PaymentMethod,
 } from "@/lib/sales-service";
 
-export async function GET(
+async function _GET(
   _req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -69,7 +70,7 @@ export async function GET(
   });
 }
 
-export async function POST(
+async function _POST(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -128,3 +129,6 @@ export async function POST(
   }
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const POST = withTelemetry(_POST);

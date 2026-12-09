@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import {
@@ -11,7 +12,7 @@ import { getAuditLogs, getAuditSummary, getStaffActivitySummary } from "@/lib/au
 import { getDb } from "@/lib/db";
 import { listAllTransactions } from "@/lib/transactions-service";
 
-export async function GET() {
+async function _GET() {
   try {
     const ctx = await getSessionContext();
     if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -144,3 +145,5 @@ export async function GET() {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+export const GET = withTelemetry(_GET);

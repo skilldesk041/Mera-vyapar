@@ -46,7 +46,7 @@ export function TransactionsClient({
 
   useEffect(() => {
     if (syncData?.transactions) {
-      setItems(syncData.transactions);
+      queueMicrotask(() => setItems(syncData.transactions!));
     }
   }, [syncData?.transactions]);
   const [search, setSearch] = useState("");

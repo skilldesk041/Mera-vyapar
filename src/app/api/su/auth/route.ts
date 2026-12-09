@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
@@ -7,7 +8,7 @@ import {
   verifySuperAdminStep1,
 } from "@/lib/su-service";
 
-export async function POST(req: NextRequest) {
+async function _POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
     const rl = checkRateLimit(`su:auth:${ip}`, 15, 60_000);
@@ -56,3 +57,5 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const POST = withTelemetry(_POST);

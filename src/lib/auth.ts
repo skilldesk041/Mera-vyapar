@@ -355,6 +355,19 @@ export async function getSessionContext(): Promise<SessionContext | null> {
     );
   }
 
+  try {
+    const { setTelemetryActor } = require("./telemetry/context") as typeof import("./telemetry/context");
+    setTelemetryActor({
+      userId: row.user_id,
+      businessId: activeBusiness.id,
+      userRole: activeBusiness.role,
+      authResult: "authenticated",
+      tenantIsolationResult: "verified",
+    });
+  } catch {
+    // Ignore if telemetry context is not active
+  }
+
   return Object.freeze({
     sessionId: row.session_id,
     user: Object.freeze({

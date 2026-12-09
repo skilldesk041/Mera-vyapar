@@ -22,18 +22,13 @@ async function CompanyAdminContent() {
     );
   }
 
+  let overview: unknown;
+  let inventory: unknown;
+  let transfers: unknown;
   try {
-    const overview = JSON.parse(JSON.stringify(getCompanyOverview(ctx.activeBusiness.id)));
-    const inventory = JSON.parse(JSON.stringify(getCentralInventory(ctx.activeBusiness.id)));
-    const transfers = JSON.parse(JSON.stringify(listStockTransfers(ctx.activeBusiness.id)));
-
-    return (
-      <CompanyClient
-        initialOverview={overview as never}
-        initialInventory={inventory as never}
-        initialTransfers={transfers as never}
-      />
-    );
+    overview = JSON.parse(JSON.stringify(getCompanyOverview(ctx.activeBusiness.id)));
+    inventory = JSON.parse(JSON.stringify(getCentralInventory(ctx.activeBusiness.id)));
+    transfers = JSON.parse(JSON.stringify(listStockTransfers(ctx.activeBusiness.id)));
   } catch (err) {
     return (
       <PageContainer>
@@ -47,6 +42,14 @@ async function CompanyAdminContent() {
       </PageContainer>
     );
   }
+
+  return (
+    <CompanyClient
+      initialOverview={overview as never}
+      initialInventory={inventory as never}
+      initialTransfers={transfers as never}
+    />
+  );
 }
 
 export default function CompanyAdminPage() {

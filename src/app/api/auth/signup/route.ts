@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createSession, hashPassword, setSessionCookie } from "@/lib/auth";
@@ -6,7 +7,7 @@ import { recordAuditEvent } from "@/lib/audit-service";
 import { getDb, hydrateDbFromFirestore } from "@/lib/db";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
-export async function POST(req: Request) {
+async function _POST(req: Request) {
   const requestId = `req_${crypto.randomUUID().slice(0, 8)}`;
   const rl = checkRateLimit(`signup:${getClientIp(req)}`, 15, 10 * 60 * 1000);
   if (!rl.allowed) {
@@ -141,3 +142,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = withTelemetry(_POST);

@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { withFirestoreFlush } from "@/lib/db";
@@ -7,7 +8,7 @@ import {
   listBackups,
 } from "@/lib/settings-service";
 
-export async function GET(request: NextRequest) {
+async function _GET(request: NextRequest) {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "settings:manage_backup")) {
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ items: listBackups(ctx.activeBusiness.id) });
 }
 
-export async function POST(request: NextRequest) {
+async function _POST(request: NextRequest) {
   return withFirestoreFlush(async () => {
     const ctx = await getSessionContext();
     if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -73,3 +74,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unsupported action" }, { status: 400 });
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const POST = withTelemetry(_POST);

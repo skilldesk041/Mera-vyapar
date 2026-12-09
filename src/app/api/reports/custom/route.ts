@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { withFirestoreFlush } from "@/lib/db";
@@ -12,7 +13,7 @@ import {
   type CustomReportConfig,
 } from "@/lib/reports-library";
 
-export async function GET() {
+async function _GET() {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "reports:view")) {
@@ -21,7 +22,7 @@ export async function GET() {
   return NextResponse.json({ items: listSavedCustomReports(ctx.activeBusiness.id) });
 }
 
-export async function POST(req: NextRequest) {
+async function _POST(req: NextRequest) {
   return withFirestoreFlush(async () => {
     const ctx = await getSessionContext();
     if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -88,3 +89,6 @@ export async function POST(req: NextRequest) {
     }
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const POST = withTelemetry(_POST);

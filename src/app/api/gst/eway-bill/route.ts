@@ -1,9 +1,10 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { withFirestoreFlush } from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { generateEwayBill, listEwayBills } from "@/lib/gst-service";
 
-export async function GET() {
+async function _GET() {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "gst:view")) {
@@ -12,7 +13,7 @@ export async function GET() {
   return NextResponse.json({ items: listEwayBills(ctx.activeBusiness.id) });
 }
 
-export async function POST(request: NextRequest) {
+async function _POST(request: NextRequest) {
   return withFirestoreFlush(async () => {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -41,3 +42,6 @@ export async function POST(request: NextRequest) {
   }
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const POST = withTelemetry(_POST);

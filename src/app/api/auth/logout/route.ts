@@ -1,9 +1,10 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextResponse } from "next/server";
 import { recordAuditEvent } from "@/lib/audit-service";
 import { clearSessionCookie, getSessionContext } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 
-export async function POST() {
+async function _POST() {
   const ctx = await getSessionContext();
   if (ctx) {
     recordAuditEvent(getDb(), {
@@ -21,3 +22,5 @@ export async function POST() {
   await clearSessionCookie();
   return NextResponse.json({ ok: true, redirectTo: "/login" });
 }
+
+export const POST = withTelemetry(_POST);

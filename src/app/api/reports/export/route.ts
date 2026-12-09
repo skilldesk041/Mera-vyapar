@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import type { DateRangePreset } from "@/lib/dashboard-service";
@@ -28,7 +29,7 @@ const LEGACY_TO_LIB_KEY: Record<string, string> = {
   gst_summary: "gstr3b_support",
 };
 
-export async function GET(request: NextRequest) {
+async function _GET(request: NextRequest) {
   const ctx = await getSessionContext();
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -92,3 +93,5 @@ export async function GET(request: NextRequest) {
     },
   });
 }
+
+export const GET = withTelemetry(_GET);

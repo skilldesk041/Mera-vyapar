@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { withFirestoreFlush } from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
@@ -8,7 +9,7 @@ import {
   type UnifiedTransactionCategory,
 } from "@/lib/transactions-service";
 
-export async function GET(req: NextRequest) {
+async function _GET(req: NextRequest) {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "dashboard:view")) {
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ items });
 }
 
-export async function DELETE(req: NextRequest) {
+async function _DELETE(req: NextRequest) {
   return withFirestoreFlush(async () => {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -84,3 +85,6 @@ export async function DELETE(req: NextRequest) {
   }
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const DELETE = withTelemetry(_DELETE);

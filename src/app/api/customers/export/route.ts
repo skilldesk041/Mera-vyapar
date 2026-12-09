@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { getCustomers, type CustomerTab } from "@/lib/customer-service";
@@ -9,7 +10,7 @@ function esc(v: string | number | null | undefined): string {
     : s;
 }
 
-export async function GET(req: Request) {
+async function _GET(req: Request) {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "customers:view")) {
@@ -61,3 +62,5 @@ export async function GET(req: Request) {
     },
   });
 }
+
+export const GET = withTelemetry(_GET);

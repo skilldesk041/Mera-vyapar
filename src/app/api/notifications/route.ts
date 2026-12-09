@@ -1,8 +1,9 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextResponse } from "next/server";
 import { getSessionContext } from "@/lib/auth";
 import { getDb, withFirestoreFlush } from "@/lib/db";
 
-export async function GET() {
+async function _GET() {
   const ctx = await getSessionContext();
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -30,7 +31,7 @@ export async function GET() {
   return NextResponse.json({ items, unreadCount });
 }
 
-export async function PATCH(req: Request) {
+async function _PATCH(req: Request) {
   return withFirestoreFlush(async () => {
   const ctx = await getSessionContext();
   if (!ctx) {
@@ -53,3 +54,6 @@ export async function PATCH(req: Request) {
   return NextResponse.json({ ok: true });
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const PATCH = withTelemetry(_PATCH);

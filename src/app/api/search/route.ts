@@ -1,8 +1,9 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { globalSearch } from "@/lib/dashboard-service";
 
-export async function GET(req: Request) {
+async function _GET(req: Request) {
   const ctx = await getSessionContext();
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -30,3 +31,5 @@ export async function GET(req: Request) {
 
   return NextResponse.json({ groups });
 }
+
+export const GET = withTelemetry(_GET);

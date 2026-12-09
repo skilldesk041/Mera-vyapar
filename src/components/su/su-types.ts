@@ -1,5 +1,6 @@
 export type SuSectionId =
   | "overview"
+  | "monitoring"
   | "businesses"
   | "plans"
   | "features"

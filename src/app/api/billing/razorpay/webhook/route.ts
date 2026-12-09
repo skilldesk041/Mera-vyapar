@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { hydrateDbFromFirestore, syncDbToFirestore } from "@/lib/db";
 import {
@@ -5,7 +6,7 @@ import {
   RazorpayConfigError,
 } from "@/lib/billing-service";
 
-export async function POST(req: NextRequest) {
+async function _POST(req: NextRequest) {
   try {
     await hydrateDbFromFirestore();
     const signature = req.headers.get("x-razorpay-signature") || "";
@@ -23,3 +24,5 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const POST = withTelemetry(_POST);

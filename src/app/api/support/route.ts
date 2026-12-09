@@ -1,9 +1,10 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb, withFirestoreFlush } from "@/lib/db";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
-export async function POST(req: Request) {
+async function _POST(req: Request) {
   return withFirestoreFlush(async () => {
     const ip = getClientIp(req);
     const rl = checkRateLimit(`support:${ip}`, 10, 10 * 60 * 1000);
@@ -54,3 +55,5 @@ export async function POST(req: Request) {
     }
   });
 }
+
+export const POST = withTelemetry(_POST);

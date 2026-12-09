@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { withFirestoreFlush } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
@@ -11,7 +12,7 @@ import {
 } from "@/lib/purchase-service";
 import type { PaymentMethod } from "@/lib/sales-service";
 
-export async function GET(
+async function _GET(
   _req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -29,7 +30,7 @@ export async function GET(
   return NextResponse.json(details);
 }
 
-export async function PATCH(
+async function _PATCH(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -63,7 +64,7 @@ export async function PATCH(
   });
 }
 
-export async function DELETE(
+async function _DELETE(
   _req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -92,7 +93,7 @@ export async function DELETE(
   });
 }
 
-export async function POST(
+async function _POST(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -162,3 +163,8 @@ export async function POST(
   }
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const PATCH = withTelemetry(_PATCH);
+export const DELETE = withTelemetry(_DELETE);
+export const POST = withTelemetry(_POST);

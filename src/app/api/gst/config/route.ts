@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { withFirestoreFlush } from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
@@ -7,7 +8,7 @@ import {
   verifyGstinWithProvider,
 } from "@/lib/gst-service";
 
-export async function GET() {
+async function _GET() {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "gst:view")) {
@@ -16,7 +17,7 @@ export async function GET() {
   return NextResponse.json({ config: getGstConfig(ctx.activeBusiness.id) });
 }
 
-export async function PUT(request: NextRequest) {
+async function _PUT(request: NextRequest) {
   return withFirestoreFlush(async () => {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -43,7 +44,7 @@ export async function PUT(request: NextRequest) {
   });
 }
 
-export async function POST(request: NextRequest) {
+async function _POST(request: NextRequest) {
   return withFirestoreFlush(async () => {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -62,3 +63,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json(result);
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const PUT = withTelemetry(_PUT);
+export const POST = withTelemetry(_POST);

@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createSession, hashPassword, setSessionCookie } from "@/lib/auth";
@@ -7,7 +8,7 @@ import { getDb, hydrateDbFromFirestore } from "@/lib/db";
 import { verifyFirebaseIdToken } from "@/lib/firebase-admin";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
-export async function POST(req: Request) {
+async function _POST(req: Request) {
   const requestId = `req_${crypto.randomUUID().slice(0, 8)}`;
   const ip = getClientIp(req);
   const rl = checkRateLimit(`fb_auth:${ip}`, 25, 5 * 60 * 1000);
@@ -190,3 +191,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = withTelemetry(_POST);

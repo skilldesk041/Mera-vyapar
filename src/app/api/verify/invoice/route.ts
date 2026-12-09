@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import {
   getAuthorizedInvoiceDetails,
@@ -7,7 +8,7 @@ import {
   verifyInvoiceOtp,
 } from "@/lib/invoice-verification-service";
 
-export async function GET(req: NextRequest) {
+async function _GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const token = sp.get("token");
   if (token) {
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ result: manualLookupPublicInvoice(invoiceNo, gstin) });
 }
 
-export async function POST(req: NextRequest) {
+async function _POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       action?: "request_otp" | "verify_otp" | "authorized_details";
@@ -51,3 +52,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const GET = withTelemetry(_GET);
+export const POST = withTelemetry(_POST);

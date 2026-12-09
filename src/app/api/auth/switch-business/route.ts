@@ -1,9 +1,10 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextResponse } from "next/server";
 import { getSessionContext, setSessionCookie } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit-service";
 import { getDb, syncDbToFirestore } from "@/lib/db";
 
-export async function POST(req: Request) {
+async function _POST(req: Request) {
   const ctx = await getSessionContext();
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -44,3 +45,5 @@ export async function POST(req: Request) {
   await syncDbToFirestore();
   return NextResponse.json({ ok: true, activeBusinessId: targetId });
 }
+
+export const POST = withTelemetry(_POST);

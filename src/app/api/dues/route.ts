@@ -1,8 +1,9 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { getDuesAndDefaulters } from "@/lib/dues-service";
 
-export async function GET() {
+async function _GET() {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "customers:view")) {
@@ -14,3 +15,5 @@ export async function GET() {
     headers: { "Cache-Control": "no-store, no-cache, must-revalidate" },
   });
 }
+
+export const GET = withTelemetry(_GET);

@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import {
@@ -7,7 +8,7 @@ import {
   type GstReportKey,
 } from "@/lib/gst-service";
 
-export async function GET(request: NextRequest) {
+async function _GET(request: NextRequest) {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "gst:view")) {
@@ -36,3 +37,5 @@ export async function GET(request: NextRequest) {
   const overview = getGstOverview(ctx.activeBusiness.id, fy, period);
   return NextResponse.json({ overview });
 }
+
+export const GET = withTelemetry(_GET);

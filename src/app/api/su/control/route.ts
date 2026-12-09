@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { hydrateDbFromFirestore, syncDbToFirestore } from "@/lib/db";
@@ -34,7 +35,7 @@ import {
   togglePlatformUserStatus,
 } from "@/lib/su-control-service";
 
-export async function GET() {
+async function _GET() {
   const su = await getSuperAdminSession();
   if (!su) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   await hydrateDbFromFirestore();
@@ -42,7 +43,7 @@ export async function GET() {
   return NextResponse.json(buildFullSuControlSnapshot(su.email));
 }
 
-export async function POST(req: NextRequest) {
+async function _POST(req: NextRequest) {
   const su = await getSuperAdminSession();
   if (!su) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   await hydrateDbFromFirestore();
@@ -432,3 +433,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const GET = withTelemetry(_GET);
+export const POST = withTelemetry(_POST);

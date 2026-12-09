@@ -1,9 +1,10 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { getDb, withFirestoreFlush } from "@/lib/db";
 
-export async function GET() {
+async function _GET() {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "inventory:view")) {
@@ -24,7 +25,7 @@ export async function GET() {
   return NextResponse.json({ products });
 }
 
-export async function POST(req: Request) {
+async function _POST(req: Request) {
   return withFirestoreFlush(async () => {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -84,3 +85,6 @@ export async function POST(req: Request) {
   return NextResponse.json({ ok: true, id }, { status: 201 });
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const POST = withTelemetry(_POST);

@@ -30,7 +30,6 @@ export function InvoiceVerifyClient({ initialToken }: { initialToken?: string })
 
   useEffect(() => {
     if (!initialToken) return;
-    setLoading(true);
     fetch(`/api/verify/invoice?token=${encodeURIComponent(initialToken)}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => setSummary(d.result))

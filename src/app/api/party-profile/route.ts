@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { withFirestoreFlush } from "@/lib/db";
@@ -10,7 +11,7 @@ import {
   type PartyType,
 } from "@/lib/party-profile-service";
 
-export async function GET(req: NextRequest) {
+async function _GET(req: NextRequest) {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -30,7 +31,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ profile });
 }
 
-export async function POST(req: NextRequest) {
+async function _POST(req: NextRequest) {
   return withFirestoreFlush(async () => {
     const ctx = await getSessionContext();
     if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -98,3 +99,6 @@ export async function POST(req: NextRequest) {
     }
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const POST = withTelemetry(_POST);

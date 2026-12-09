@@ -18,7 +18,9 @@ async function SuContent() {
     return <SuPortalClient initialSessionEmail={null} initialData={null} />;
   }
 
-  const snapshot = buildFullSuControlSnapshot(su.email) as unknown as SuControlSnapshot;
+  const snapshot = JSON.parse(
+    JSON.stringify(buildFullSuControlSnapshot(su.email))
+  ) as SuControlSnapshot;
   return (
     <SuPortalClient
       initialSessionEmail={su.email}

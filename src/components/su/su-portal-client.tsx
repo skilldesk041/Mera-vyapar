@@ -37,6 +37,7 @@ import {
   PlansSection,
   SubscriptionsSection,
 } from "./su-sections-core";
+import { MonitoringCenter } from "./monitoring-center";
 import {
   AnnouncementsSection,
   AuditLogsSection,
@@ -57,6 +58,7 @@ const NAV_ITEMS: Array<{
   icon: typeof Activity;
 }> = [
   { id: "overview", label: "Overview", icon: Activity },
+  { id: "monitoring", label: "Monitoring Center", icon: Activity },
   { id: "businesses", label: "Businesses", icon: Building2 },
   { id: "plans", label: "Plans & Pricing", icon: Sparkles },
   { id: "features", label: "Feature Access", icon: Layers },
@@ -507,6 +509,7 @@ export function SuPortalClient({
 
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
           {activeSection === "overview" && <OverviewSection snapshot={snapshot} />}
+          {activeSection === "monitoring" && <MonitoringCenter />}
           {activeSection === "businesses" && (
             <BusinessesSection snapshot={snapshot} callAction={callAction} busy={busy} />
           )}

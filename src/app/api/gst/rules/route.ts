@@ -1,9 +1,10 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { withFirestoreFlush } from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { createTaxRule, listTaxRules, toggleTaxRule } from "@/lib/gst-service";
 
-export async function GET() {
+async function _GET() {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "gst:view")) {
@@ -12,7 +13,7 @@ export async function GET() {
   return NextResponse.json({ rules: listTaxRules(ctx.activeBusiness.id, true) });
 }
 
-export async function POST(request: NextRequest) {
+async function _POST(request: NextRequest) {
   return withFirestoreFlush(async () => {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -42,7 +43,7 @@ export async function POST(request: NextRequest) {
   });
 }
 
-export async function PATCH(request: NextRequest) {
+async function _PATCH(request: NextRequest) {
   return withFirestoreFlush(async () => {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -69,3 +70,7 @@ export async function PATCH(request: NextRequest) {
   }
   });
 }
+
+export const GET = withTelemetry(_GET);
+export const POST = withTelemetry(_POST);
+export const PATCH = withTelemetry(_PATCH);

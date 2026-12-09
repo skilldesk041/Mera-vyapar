@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { getGstReport, type GstReportKey } from "@/lib/gst-service";
@@ -18,7 +19,7 @@ function escapeHtml(val: string | number): string {
     .replace(/"/g, "&quot;");
 }
 
-export async function GET(request: NextRequest) {
+async function _GET(request: NextRequest) {
   const ctx = await getSessionContext();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!assertPermission(ctx, "gst:export")) {
@@ -68,3 +69,5 @@ ${report.rows.map((r) => `<tr>${r.map((cell) => `<td>${escapeHtml(cell)}</td>`).
     },
   });
 }
+
+export const GET = withTelemetry(_GET);

@@ -2051,20 +2051,100 @@ function seedDemoData(db: DatabaseSync) {
   ).run("cal_2", bizId1, "Supplier Payment Due: Metro Tech", fmt(0), "payment");
 }
 
+import { recordDbOpInContext } from "./telemetry/context";
+
+function classifySqlOp(sql: string): "READ" | "INSERT" | "UPDATE" | "DELETE" | "TX" | "OTHER" {
+  const upper = sql.trimStart().slice(0, 12).toUpperCase();
+  if (upper.startsWith("SELECT") || upper.startsWith("WITH") || upper.startsWith("PRAGMA")) return "READ";
+  if (upper.startsWith("INSERT")) return "INSERT";
+  if (upper.startsWith("UPDATE")) return "UPDATE";
+  if (upper.startsWith("DELETE")) return "DELETE";
+  if (upper.startsWith("BEGIN") || upper.startsWith("COMMIT") || upper.startsWith("ROLLBACK")) return "TX";
+  return "OTHER";
+}
+
 function wrapDbForFirestoreSync(db: DatabaseSync): DatabaseSync {
   const origPrepare = db.prepare.bind(db);
   db.prepare = ((sql: string) => {
     const stmt = origPrepare(sql);
     const mutatedTable = extractMutatedTable(sql);
-    if (!mutatedTable) return stmt;
+    const isMonitoringTable = /\bmon_[a-z_]+\b/i.test(sql);
+    const op = classifySqlOp(sql);
+
     const origRun = stmt.run.bind(stmt);
     stmt.run = ((...args: unknown[]) => {
-      const res = origRun(...(args as Parameters<typeof origRun>));
-      if (Number((res as { changes?: number } | undefined)?.changes ?? 0) > 0) {
-        markTableDirty(mutatedTable, db);
+      const t0 = performance.now();
+      let failed = false;
+      let errMsg: string | undefined;
+      try {
+        const res = origRun(...(args as Parameters<typeof origRun>));
+        if (mutatedTable && Number((res as { changes?: number } | undefined)?.changes ?? 0) > 0) {
+          markTableDirty(mutatedTable, db);
+        }
+        return res;
+      } catch (err) {
+        failed = true;
+        errMsg = err instanceof Error ? err.message : String(err);
+        throw err;
+      } finally {
+        if (!isMonitoringTable) {
+          recordDbOpInContext({
+            operation: op,
+            durationMs: performance.now() - t0,
+            sqlPreview: sql,
+            failed,
+            errorMessage: errMsg,
+          });
+        }
       }
-      return res;
     }) as typeof stmt.run;
+
+    if (!isMonitoringTable) {
+      const origGet = stmt.get.bind(stmt);
+      stmt.get = ((...args: unknown[]) => {
+        const t0 = performance.now();
+        let failed = false;
+        let errMsg: string | undefined;
+        try {
+          return origGet(...(args as Parameters<typeof origGet>));
+        } catch (err) {
+          failed = true;
+          errMsg = err instanceof Error ? err.message : String(err);
+          throw err;
+        } finally {
+          recordDbOpInContext({
+            operation: "READ",
+            durationMs: performance.now() - t0,
+            sqlPreview: sql,
+            failed,
+            errorMessage: errMsg,
+          });
+        }
+      }) as typeof stmt.get;
+
+      const origAll = stmt.all.bind(stmt);
+      stmt.all = ((...args: unknown[]) => {
+        const t0 = performance.now();
+        let failed = false;
+        let errMsg: string | undefined;
+        try {
+          return origAll(...(args as Parameters<typeof origAll>));
+        } catch (err) {
+          failed = true;
+          errMsg = err instanceof Error ? err.message : String(err);
+          throw err;
+        } finally {
+          recordDbOpInContext({
+            operation: "READ",
+            durationMs: performance.now() - t0,
+            sqlPreview: sql,
+            failed,
+            errorMessage: errMsg,
+          });
+        }
+      }) as typeof stmt.all;
+    }
+
     return stmt;
   }) as typeof db.prepare;
   return db;

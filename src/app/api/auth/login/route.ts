@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextResponse } from "next/server";
 import {
   createSession,
@@ -7,7 +8,7 @@ import {
 import { getDb, hydrateDbFromFirestore } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit-service";
 
-export async function POST(req: Request) {
+async function _POST(req: Request) {
   try {
     const body = (await req.json()) as { email?: string; password?: string };
     const email = body.email?.trim().toLowerCase();
@@ -84,3 +85,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = withTelemetry(_POST);

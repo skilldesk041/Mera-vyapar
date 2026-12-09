@@ -1,3 +1,4 @@
+import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import { NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import {
@@ -32,7 +33,7 @@ function parsePreset(val: string | null, fallback: DateRangePreset): DateRangePr
   return fallback;
 }
 
-export async function GET(req: Request) {
+async function _GET(req: Request) {
   const ctx = await getSessionContext();
   if (!ctx) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -103,3 +104,5 @@ export async function GET(req: Request) {
     { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
   );
 }
+
+export const GET = withTelemetry(_GET);
