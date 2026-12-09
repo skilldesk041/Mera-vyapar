@@ -361,6 +361,7 @@ export async function getSessionContext(): Promise<SessionContext | null> {
       userId: row.user_id,
       businessId: activeBusiness.id,
       userRole: activeBusiness.role,
+      sessionId: row.session_id,
       authResult: "authenticated",
       tenantIsolationResult: "verified",
     });

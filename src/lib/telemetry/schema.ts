@@ -172,7 +172,36 @@ export function ensureMonitoringSchema(db: DatabaseSync): void {
       reset_day INTEGER,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS mon_devices (
+      device_id TEXT PRIMARY KEY,
+      device_category TEXT NOT NULL,
+      os_name TEXT NOT NULL,
+      browser_name TEXT NOT NULL,
+      app_version TEXT,
+      last_user_id TEXT,
+      last_business_id TEXT,
+      last_session_id TEXT,
+      first_seen_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      telemetry_status TEXT NOT NULL DEFAULT 'active'
+    );
   `);
+
+  const alterCols = [
+    "ALTER TABLE mon_request_traces ADD COLUMN device_id TEXT",
+    "ALTER TABLE mon_request_traces ADD COLUMN session_id TEXT",
+    "ALTER TABLE mon_request_traces ADD COLUMN device_category TEXT",
+    "ALTER TABLE mon_request_traces ADD COLUMN os_name TEXT",
+    "ALTER TABLE mon_request_traces ADD COLUMN browser_name TEXT",
+  ];
+  for (const sql of alterCols) {
+    try {
+      db.exec(sql);
+    } catch {
+      // Column already exists
+    }
+  }
 
   schemaInitialized = true;
 }

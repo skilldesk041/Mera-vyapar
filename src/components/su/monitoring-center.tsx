@@ -20,6 +20,7 @@ import {
   HeartPulse,
 } from "lucide-react";
 import { TimeSeriesChart, StatusBarChart, RequestWaterfall } from "./monitoring-charts";
+import { monitoringController, type MonitoringBudgetStats } from "@/lib/telemetry/client-controller";
 
 type SubView =
   | "overview"
@@ -37,7 +38,9 @@ type SubView =
   | "infrastructure"
   | "jobs"
   | "explorer"
-  | "health";
+  | "health"
+  | "devices"
+  | "sessions";
 
 type TimeRange = "live" | "1m" | "5m" | "15m" | "30m" | "1h" | "6h" | "24h" | "7d" | "30d";
 
@@ -58,52 +61,53 @@ const TABS: Array<{ id: SubView; label: string; icon: React.ReactNode }> = [
   { id: "jobs", label: "Jobs & Webhooks", icon: <Bell className="w-3.5 h-3.5" /> },
   { id: "explorer", label: "Audit Explorer", icon: <Search className="w-3.5 h-3.5" /> },
   { id: "health", label: "Monitoring Health", icon: <HeartPulse className="w-3.5 h-3.5" /> },
+  { id: "devices", label: "All Devices", icon: <Server className="w-3.5 h-3.5" /> },
+  { id: "sessions", label: "Sessions", icon: <ShieldAlert className="w-3.5 h-3.5" /> },
 ];
 
 export function MonitoringCenter() {
   const [view, setView] = useState<SubView>("overview");
   const [range, setRange] = useState<TimeRange>("1h");
-  const [refreshSec, setRefreshSec] = useState<number>(0);
+  const [refreshSec, setRefreshSec] = useState<number>(60);
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchId, setSearchId] = useState("");
   const [lastFetchedAt, setLastFetchedAt] = useState<string | null>(null);
+  const [budgetStats, setBudgetStats] = useState<MonitoringBudgetStats>(() => monitoringController.getStats());
 
-  const fetchView = useCallback(async (targetView: SubView, targetRange: TimeRange, query?: string) => {
+  const fetchView = useCallback(async (targetView: SubView, targetRange: TimeRange, query?: string, bypassCache = false) => {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ view: targetView, range: targetRange });
-      if (targetView === "forensics" && query) params.set("id", query);
-      if (targetView === "explorer" && query) params.set("q", query);
-      const res = await fetch(`/api/su/monitoring?${params.toString()}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to load monitoring data");
+      const json = await monitoringController.fetchView(targetView, targetRange, query, { bypassCache });
       setData(json);
       setLastFetchedAt(new Date().toISOString());
     } catch (e) {
+      if (e instanceof Error && e.name === "AbortError") return;
       setError(e instanceof Error ? e.message : "Failed to load");
     } finally {
       setLoading(false);
+      setBudgetStats(monitoringController.getStats());
     }
   }, []);
 
   useEffect(() => {
-    if (view !== "forensics" || searchId) {
-      void fetchView(view, range, searchId);
+    if (view !== "forensics" && view !== "explorer") {
+      void fetchView(view, range);
     }
-  }, [view, range, fetchView, searchId]);
+  }, [view, range, fetchView]);
 
   useEffect(() => {
     if (refreshSec <= 0) return;
     const timer = setInterval(() => {
-      if (view !== "forensics" || searchId) {
-        void fetchView(view, range, searchId);
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (view !== "forensics" && view !== "explorer") {
+        void fetchView(view, range, undefined, true);
       }
     }, refreshSec * 1000);
     return () => clearInterval(timer);
-  }, [refreshSec, view, range, searchId, fetchView]);
+  }, [refreshSec, view, range, fetchView]);
 
   const handleFlush = async () => {
     await fetch("/api/su/monitoring", {
@@ -164,12 +168,10 @@ export function MonitoringCenter() {
             onChange={(e) => setRefreshSec(Number(e.target.value))}
             className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
           >
-            <option value={0}>Manual Refresh</option>
-            <option value={1}>Auto: 1s</option>
-            <option value={5}>Auto: 5s</option>
-            <option value={10}>Auto: 10s</option>
+            <option value={60}>Auto: 60s (Default)</option>
             <option value={30}>Auto: 30s</option>
-            <option value={60}>Auto: 1m</option>
+            <option value={15}>Auto: 15s</option>
+            <option value={0}>Manual Refresh</option>
           </select>
 
           <button
@@ -180,6 +182,14 @@ export function MonitoringCenter() {
             Flush & Refresh
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-4 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400">
+        <span><strong>Request Budget:</strong> {budgetStats.totalRequests} API calls</span>
+        <span><strong>Cache Hits:</strong> {budgetStats.cacheHits}</span>
+        <span><strong>Duplicates Prevented:</strong> {budgetStats.duplicatesPrevented}</span>
+        <span><strong>Failed:</strong> {budgetStats.failedRequests}</span>
+        <span><strong>Active Pollers:</strong> {refreshSec > 0 ? 1 : 0}</span>
       </div>
 
       <div className="flex flex-wrap gap-1.5">
@@ -426,7 +436,95 @@ export function MonitoringCenter() {
         </div>
       )}
 
-      {view !== "overview" && view !== "traffic" && view !== "forensics" && view !== "quotas" && data && (
+      {view === "devices" && data && (
+        <div className="space-y-4">
+          <StatusBarChart
+            title="Requests by Device Category"
+            items={((data.byCategory as Array<Record<string, unknown>>) ?? []).map((c) => ({
+              label: String(c.category),
+              value: Number(c.requests ?? 0),
+              color: c.category === "mobile" ? "#10b981" : c.category === "tablet" ? "#f59e0b" : "#6366f1",
+            }))}
+          />
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
+                <tr>
+                  <th className="p-2.5">Device ID</th>
+                  <th className="p-2.5">Category</th>
+                  <th className="p-2.5">OS / Browser</th>
+                  <th className="p-2.5">User / Business</th>
+                  <th className="p-2.5">Requests</th>
+                  <th className="p-2.5">Errors</th>
+                  <th className="p-2.5">DB (R/W)</th>
+                  <th className="p-2.5">Last Seen</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {((data.devices as Array<Record<string, unknown>>) ?? []).map((d) => (
+                  <tr key={String(d.device_id)} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                    <td className="p-2.5 font-mono">{String(d.device_id)}</td>
+                    <td className="p-2.5 capitalize">{String(d.device_category)}</td>
+                    <td className="p-2.5">{String(d.os_name)} / {String(d.browser_name)}</td>
+                    <td className="p-2.5 font-mono">{String(d.last_user_id || "—")} / {String(d.last_business_id || "—")}</td>
+                    <td className="p-2.5 font-semibold">{String(d.request_count ?? 0)}</td>
+                    <td className="p-2.5 text-red-600">{String(d.error_count ?? 0)}</td>
+                    <td className="p-2.5">{String(d.db_reads ?? 0)} / {String(d.db_writes ?? 0)}</td>
+                    <td className="p-2.5">{new Date(String(d.last_seen_at)).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {view === "sessions" && data && (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500">
+              <tr>
+                <th className="p-2.5">Session ID</th>
+                <th className="p-2.5">User</th>
+                <th className="p-2.5">Business</th>
+                <th className="p-2.5">Device</th>
+                <th className="p-2.5">Requests</th>
+                <th className="p-2.5">Expires</th>
+                <th className="p-2.5">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {((data.sessions as Array<Record<string, unknown>>) ?? []).map((s) => (
+                <tr key={String(s.session_id)} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                  <td className="p-2.5 font-mono">{String(s.session_id).slice(0, 16)}...</td>
+                  <td className="p-2.5">{String(s.user_email || s.user_id)}</td>
+                  <td className="p-2.5 font-mono">{String(s.active_business_id || "—")}</td>
+                  <td className="p-2.5 font-mono">{String(s.device_id || "—")}</td>
+                  <td className="p-2.5">{String(s.request_count ?? 0)}</td>
+                  <td className="p-2.5">{new Date(String(s.expires_at)).toLocaleString()}</td>
+                  <td className="p-2.5">
+                    <button
+                      onClick={async () => {
+                        await fetch("/api/su/monitoring", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ action: "revoke_session", sessionId: s.session_id }),
+                        });
+                        void fetchView("sessions", range, undefined, true);
+                      }}
+                      className="px-2 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
+                    >
+                      Revoke
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {view !== "overview" && view !== "traffic" && view !== "forensics" && view !== "quotas" && view !== "devices" && view !== "sessions" && data && (
         <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
           <pre className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
             {JSON.stringify(data, null, 2)}

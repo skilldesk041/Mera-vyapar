@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import {
@@ -22,6 +22,35 @@ function extractClientIp(req: NextRequest): string | undefined {
   return req.headers.get("x-real-ip") ?? undefined;
 }
 
+function parseDeviceInfo(ua: string | undefined, explicitDeviceId: string | null, ip?: string) {
+  const s = (ua || "").toLowerCase();
+  let deviceCategory = "desktop";
+  if (/ipad|tablet|playbook|silk/.test(s) || (/android/.test(s) && !/mobile/.test(s))) {
+    deviceCategory = "tablet";
+  } else if (/mobile|iphone|ipod|android|blackberry|iemobile|opera mini/.test(s)) {
+    deviceCategory = "mobile";
+  }
+
+  let osName = "Other";
+  if (/android/.test(s)) osName = "Android";
+  else if (/iphone|ipad|ipod/.test(s)) osName = "iOS";
+  else if (/windows/.test(s)) osName = "Windows";
+  else if (/mac os x|macintosh/.test(s)) osName = "macOS";
+  else if (/linux/.test(s)) osName = "Linux";
+
+  let browserName = "Other";
+  if (/edg\//.test(s)) browserName = "Edge";
+  else if (/chrome\//.test(s) && !/edg\//.test(s)) browserName = "Chrome";
+  else if (/safari\//.test(s) && !/chrome\//.test(s)) browserName = "Safari";
+  else if (/firefox\//.test(s)) browserName = "Firefox";
+
+  const deviceId =
+    explicitDeviceId ||
+    `dev_${createHash("sha256").update(`${ip || "unknown"}|${ua || "unknown"}`).digest("hex").slice(0, 16)}`;
+
+  return { deviceId, deviceCategory, osName, browserName };
+}
+
 export function withTelemetry<TArgs extends unknown[]>(
   handler: RouteHandler<TArgs>,
   options?: TelemetryOptions
@@ -35,6 +64,7 @@ export function withTelemetry<TArgs extends unknown[]>(
     const endpoint = options?.endpoint || req.nextUrl?.pathname || new URL(req.url).pathname;
     const originIp = extractClientIp(req);
     const userAgent = req.headers.get("user-agent") ?? undefined;
+    const dev = parseDeviceInfo(userAgent, req.headers.get("x-device-id"), originIp);
 
     const ctx: RequestTelemetryContext = {
       requestId,
@@ -118,6 +148,11 @@ export function withTelemetry<TArgs extends unknown[]>(
         userId: ctx.userId,
         businessId: ctx.businessId,
         userRole: ctx.userRole,
+        sessionId: ctx.sessionId,
+        deviceId: dev.deviceId,
+        deviceCategory: dev.deviceCategory,
+        osName: dev.osName,
+        browserName: dev.browserName,
         statusCode,
         durationMs,
         responseSizeBytes,

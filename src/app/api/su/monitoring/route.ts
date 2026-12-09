@@ -31,6 +31,11 @@ import {
   upsertResourceBudget,
   type ResourceBudgetConfig,
 } from "@/lib/telemetry/resource-intelligence";
+import {
+  getDeviceRegistry,
+  getSessionExplorer,
+  revokeSessionServerSide,
+} from "@/lib/telemetry/device-intelligence";
 
 async function _GET(req: NextRequest) {
   const su = await getSuperAdminSession();
@@ -107,6 +112,10 @@ async function _GET(req: NextRequest) {
       return NextResponse.json(searchUnifiedAuditExplorer(sp.get("q") || "", Number(sp.get("limit") || 100)));
     case "health":
       return NextResponse.json(getMonitoringHealth());
+    case "devices":
+      return NextResponse.json(getDeviceRegistry(range));
+    case "sessions":
+      return NextResponse.json(getSessionExplorer(Number(sp.get("limit") || 100)));
     default:
       return NextResponse.json({ error: "Unknown monitoring view" }, { status: 400 });
   }
@@ -139,6 +148,11 @@ async function _POST(req: NextRequest) {
   if (body.action === "save_budget" && (body as { budget?: ResourceBudgetConfig }).budget) {
     upsertResourceBudget((body as { budget: ResourceBudgetConfig }).budget);
     return NextResponse.json({ ok: true });
+  }
+
+  if (body.action === "revoke_session" && (body as { sessionId?: string }).sessionId) {
+    const revoked = revokeSessionServerSide((body as { sessionId: string }).sessionId);
+    return NextResponse.json({ ok: true, revoked });
   }
 
   return NextResponse.json({ error: "Invalid action" }, { status: 400 });

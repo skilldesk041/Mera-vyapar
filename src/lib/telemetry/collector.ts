@@ -18,6 +18,11 @@ export interface RequestTraceRecord {
   userId?: string;
   businessId?: string;
   userRole?: string;
+  sessionId?: string;
+  deviceId?: string;
+  deviceCategory?: string;
+  osName?: string;
+  browserName?: string;
   statusCode: number;
   durationMs: number;
   responseSizeBytes: number;
@@ -85,6 +90,7 @@ export async function flushTelemetryNow(): Promise<void> {
       INSERT OR IGNORE INTO mon_request_traces (
         id, request_id, trace_id, parent_span_id, span_id, timestamp,
         endpoint, method, origin_ip, user_agent, user_id, business_id, user_role,
+        session_id, device_id, device_category, os_name, browser_name,
         status_code, duration_ms, response_size_bytes, error_class, error_message,
         rate_limit_result, auth_result, authz_result, tenant_isolation_result,
         db_reads, db_writes, db_deletes, db_errors, db_duration_ms,
@@ -93,10 +99,24 @@ export async function flushTelemetryNow(): Promise<void> {
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?
       )
+    `);
+
+    const upsertDevice = db.prepare(`
+      INSERT INTO mon_devices (
+        device_id, device_category, os_name, browser_name,
+        last_user_id, last_business_id, last_session_id,
+        first_seen_at, last_seen_at, telemetry_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
+      ON CONFLICT(device_id) DO UPDATE SET
+        last_user_id = COALESCE(excluded.last_user_id, mon_devices.last_user_id),
+        last_business_id = COALESCE(excluded.last_business_id, mon_devices.last_business_id),
+        last_session_id = COALESCE(excluded.last_session_id, mon_devices.last_session_id),
+        last_seen_at = excluded.last_seen_at
     `);
 
     const insertSlow = db.prepare(`
@@ -123,6 +143,11 @@ export async function flushTelemetryNow(): Promise<void> {
           r.userId ?? null,
           r.businessId ?? null,
           r.userRole ?? null,
+          r.sessionId ?? null,
+          r.deviceId ?? null,
+          r.deviceCategory ?? null,
+          r.osName ?? null,
+          r.browserName ?? null,
           r.statusCode,
           Number(r.durationMs.toFixed(2)),
           r.responseSizeBytes,
@@ -141,6 +166,20 @@ export async function flushTelemetryNow(): Promise<void> {
           r.bgTasks?.length ? JSON.stringify(r.bgTasks) : null,
           r.slowQueries?.length ? JSON.stringify(r.slowQueries) : null
         );
+
+        if (r.deviceId) {
+          upsertDevice.run(
+            r.deviceId,
+            r.deviceCategory || "desktop",
+            r.osName || "Other",
+            r.browserName || "Other",
+            r.userId ?? null,
+            r.businessId ?? null,
+            r.sessionId ?? null,
+            r.timestamp,
+            r.timestamp
+          );
+        }
 
         if (r.slowQueries?.length) {
           for (const sq of r.slowQueries) {

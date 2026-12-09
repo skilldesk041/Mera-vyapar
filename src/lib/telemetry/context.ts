@@ -28,6 +28,11 @@ export interface RequestTelemetryContext {
   userId?: string;
   businessId?: string;
   userRole?: string;
+  sessionId?: string;
+  deviceId?: string;
+  deviceCategory?: string;
+  osName?: string;
+  browserName?: string;
   authResult?: "authenticated" | "unauthenticated" | "failed" | "anonymous";
   authzResult?: "allowed" | "denied" | "not_checked";
   rateLimitResult?: "allowed" | "limited" | "not_checked";
@@ -60,6 +65,7 @@ export function setTelemetryActor(actor: {
   userId?: string;
   businessId?: string;
   userRole?: string;
+  sessionId?: string;
   authResult?: RequestTelemetryContext["authResult"];
   authzResult?: RequestTelemetryContext["authzResult"];
   tenantIsolationResult?: RequestTelemetryContext["tenantIsolationResult"];
@@ -69,6 +75,7 @@ export function setTelemetryActor(actor: {
   if (actor.userId !== undefined) ctx.userId = actor.userId;
   if (actor.businessId !== undefined) ctx.businessId = actor.businessId;
   if (actor.userRole !== undefined) ctx.userRole = actor.userRole;
+  if (actor.sessionId !== undefined) ctx.sessionId = actor.sessionId;
   if (actor.authResult !== undefined) ctx.authResult = actor.authResult;
   if (actor.authzResult !== undefined) ctx.authzResult = actor.authzResult;
   if (actor.tenantIsolationResult !== undefined) {
