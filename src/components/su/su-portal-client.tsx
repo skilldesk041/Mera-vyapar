@@ -452,27 +452,28 @@ export function SuPortalClient({
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 px-4 sm:px-6 border-b border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <header className="min-h-16 py-2 px-3 sm:px-6 border-b border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 rounded-xl border border-[#EAECF0] dark:border-slate-800"
+              className="lg:hidden p-2 rounded-xl border border-[#EAECF0] dark:border-slate-800 shrink-0"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <div>
-              <h1 className="text-base sm:text-lg font-bold leading-tight">
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-lg font-bold leading-tight truncate">
                 {currentNav.label}
               </h1>
-              <p className="text-[11px] text-[#667085] dark:text-slate-400">
+              <p className="hidden sm:block text-[11px] text-[#667085] dark:text-slate-400">
                 Mera Vyapar SaaS Owner Control Plane
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <CustomBadge tone={snapshot.razorpay.isConfigured ? "green" : "orange"}>
-              Razorpay: {snapshot.razorpay.isConfigured ? "Live" : "Unconfigured"}
+              <span className="hidden sm:inline">Razorpay: </span>
+              {snapshot.razorpay.isConfigured ? "Live" : "Unconfigured"}
             </CustomBadge>
             <CustomButton
               size="sm"
@@ -482,7 +483,7 @@ export function SuPortalClient({
             >
               <span className="inline-flex items-center gap-1.5">
                 <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
-                Refresh
+                <span className="hidden sm:inline">Refresh</span>
               </span>
             </CustomButton>
             <button
@@ -507,7 +508,7 @@ export function SuPortalClient({
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 max-w-7xl w-full mx-auto min-w-0 overflow-x-hidden">
           {activeSection === "overview" && <OverviewSection snapshot={snapshot} />}
           {activeSection === "monitoring" && <MonitoringCenter />}
           {activeSection === "businesses" && (
