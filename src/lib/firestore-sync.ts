@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { getFirestoreDb, isFirestoreConfigured } from "./firestore-admin";
@@ -34,6 +32,7 @@ export const TABLE_SYNC_ORDER: string[] = [
   "suppliers",
   "supplier_products",
   "sales_invoices",
+  "invoice_verification_tokens",
   "sales_items",
   "invoice_payments",
   "sales_returns",
@@ -138,7 +137,9 @@ function getPkColumn(table: string): string {
 }
 
 function hashRow(row: Record<string, unknown>): string {
-  return crypto.createHash("sha1").update(JSON.stringify(row)).digest("hex");
+  // Firestore and SQLite can return identical columns in different orders.
+  const entries = Object.keys(row).sort().map((key) => [key, row[key]]);
+  return crypto.createHash("sha1").update(JSON.stringify(entries)).digest("hex");
 }
 
 function encodeDocId(rawId: unknown): string {
@@ -159,10 +160,12 @@ export function markTableDirty(table: string, db?: DatabaseSync) {
   if (globalThis.__mvHydrating) return;
   if (VALID_TABLES.has(table)) {
     getDirtyTables().add(table);
-    if (db && shouldAutoSyncFirestore() && !globalThis.__mvFlushTimer) {
+    if (db && globalThis.__mvFirestoreHydrated && shouldAutoSyncFirestore() && !globalThis.__mvFlushTimer) {
       globalThis.__mvFlushTimer = setTimeout(() => {
         globalThis.__mvFlushTimer = undefined;
-        void flushFirestoreSync(db).catch(() => {});
+        void flushFirestoreSync(db).catch((error) => {
+          if (!(error instanceof FirestoreUnavailableError)) console.error("[FirestoreSync] Background flush failed", error);
+        });
       }, 50);
     }
   }
@@ -206,22 +209,30 @@ export function shouldAutoSyncFirestore(): boolean {
 }
 
 export async function flushFirestoreSync(db: DatabaseSync): Promise<number> {
-  if (!shouldAutoSyncFirestore() || isFirestoreInCooldown()) return 0;
+  if (!shouldAutoSyncFirestore()) {
+    if (process.env.VERCEL && process.env.NODE_ENV === "production" && getDirtyTables().size) {
+      throw new FirestoreUnavailableError();
+    }
+    return 0;
+  }
+  if (getDirtyTables().size && !globalThis.__mvFirestoreHydrated) {
+    throw new FirestoreUnavailableError();
+  }
   if (globalThis.__mvFlushTimer) {
     clearTimeout(globalThis.__mvFlushTimer);
     globalThis.__mvFlushTimer = undefined;
   }
 
-  if (globalThis.__mvFlushPromise) {
-    await globalThis.__mvFlushPromise.catch(() => {});
+  while (globalThis.__mvFlushPromise) {
+    await globalThis.__mvFlushPromise;
   }
 
   const run = async (): Promise<number> => {
     const dirty = getDirtyTables();
     if (dirty.size === 0) return 0;
+    if (isFirestoreInCooldown()) throw new FirestoreUnavailableError();
 
     const tablesToSync = Array.from(dirty);
-    dirty.clear();
 
     const syncedHashes = getSyncedHashes();
     const pendingMaps = new Map<string, Map<string, string>>();
@@ -261,6 +272,8 @@ export async function flushFirestoreSync(db: DatabaseSync): Promise<number> {
       pendingMaps.set(table, nextMap);
     }
 
+    // New mutations during commit must stay dirty for the next flush.
+    dirty.clear();
     try {
       if (ops.length > 0) {
         await commitBatches(ops);
@@ -274,7 +287,7 @@ export async function flushFirestoreSync(db: DatabaseSync): Promise<number> {
         dirty.add(table);
       }
       triggerFirestoreCooldown(err);
-      return 0;
+      throw new FirestoreUnavailableError();
     }
   };
 
@@ -289,103 +302,55 @@ export async function flushFirestoreSync(db: DatabaseSync): Promise<number> {
   }
 }
 
-export async function hydrateSingleSessionFromFirestore(
-  db: DatabaseSync,
-  sessionId: string
-): Promise<boolean> {
-  if (!shouldAutoSyncFirestore() || isFirestoreInCooldown()) return false;
+// A warm server's SQLite snapshot may predate logout on another instance.
+export async function checkRemoteSession(
+  sessionId: string, userId: string, businessId: string, membershipId: string, role: string
+) {
+  if (isFirestoreInCooldown()) throw new FirestoreUnavailableError();
   try {
-    const fsDb = getFirestoreDb();
-    const sesSnap = await fsDb.collection("sessions").doc(encodeDocId(sessionId)).get();
-    if (!sesSnap.exists) return false;
-    const ses = sesSnap.data() as {
-      id?: string;
-      user_id?: string;
-      active_business_id?: string;
-      expires_at?: string;
-    };
-    if (!ses?.id || !ses.user_id || !ses.active_business_id || !ses.expires_at) {
-      return false;
-    }
-
-    const userSnap = await fsDb.collection("users").doc(encodeDocId(ses.user_id)).get();
-    const bizSnap = await fsDb.collection("businesses").doc(encodeDocId(ses.active_business_id)).get();
-    const memSnap = await fsDb
-      .collection("business_members")
-      .where("user_id", "==", ses.user_id)
-      .get();
-
-    globalThis.__mvHydrating = true;
-    try {
-      if (userSnap.exists) {
-        const u = userSnap.data() as Record<string, unknown>;
-        db.prepare(
-          "INSERT OR IGNORE INTO users (id, name, email, password_hash) VALUES (?, ?, ?, ?)"
-        ).run(
-          String(u.id ?? ses.user_id),
-          String(u.name ?? "User"),
-          String(u.email ?? ""),
-          String(u.password_hash ?? "synced_session")
-        );
-      }
-      if (bizSnap.exists) {
-        const b = bizSnap.data() as Record<string, unknown>;
-        db.prepare(
-          "INSERT OR IGNORE INTO businesses (id, name, currency, plan) VALUES (?, ?, ?, ?)"
-        ).run(
-          String(b.id ?? ses.active_business_id),
-          String(b.name ?? "Business"),
-          String(b.currency ?? "INR"),
-          String(b.plan ?? "free")
-        );
-      }
-      for (const d of memSnap.docs) {
-        const m = d.data() as Record<string, unknown>;
-        db.prepare(
-          "INSERT OR IGNORE INTO business_members (id, business_id, user_id, role, is_active) VALUES (?, ?, ?, ?, ?)"
-        ).run(
-          String(m.id ?? d.id),
-          String(m.business_id ?? ses.active_business_id),
-          String(m.user_id ?? ses.user_id),
-          String(m.role ?? "owner"),
-          Number(m.is_active ?? 1)
-        );
-      }
-      db.prepare(
-        "INSERT OR IGNORE INTO sessions (id, user_id, active_business_id, expires_at) VALUES (?, ?, ?, ?)"
-      ).run(ses.id, ses.user_id, ses.active_business_id, ses.expires_at);
-    } finally {
-      globalThis.__mvHydrating = false;
-    }
-    return true;
+    const db = getFirestoreDb();
+    const [sessionDoc, memberDoc, businessDoc] = await db.getAll(
+      db.collection("sessions").doc(encodeDocId(sessionId)),
+      db.collection("business_members").doc(encodeDocId(membershipId)),
+      db.collection("businesses").doc(encodeDocId(businessId)),
+      { fieldMask: ["id", "user_id", "active_business_id", "expires_at", "business_id",
+        "is_active", "role", "verification_status"] }
+    );
+    const session = sessionDoc.data();
+    const member = memberDoc.data();
+    const business = businessDoc.data();
+    return session?.id === sessionId && session.user_id === userId &&
+      session.active_business_id === businessId && Date.parse(session.expires_at) > Date.now() &&
+      member?.user_id === userId && member.business_id === businessId && member.role === role &&
+      Number(member.is_active ?? 1) === 1 && business?.id === businessId &&
+      !["suspended", "rejected"].includes(business.verification_status);
   } catch (err) {
     triggerFirestoreCooldown(err);
-    return false;
+    throw new FirestoreUnavailableError();
+  }
+}
+
+export class FirestoreUnavailableError extends Error {
+  constructor() {
+    super("Database temporarily unavailable. Please retry later.");
   }
 }
 
 export async function ensureFirestoreHydrated(db: DatabaseSync): Promise<void> {
-  if (!shouldAutoSyncFirestore() || isFirestoreInCooldown()) return;
+  if (!shouldAutoSyncFirestore()) {
+    if (process.env.VERCEL && process.env.NODE_ENV === "production") {
+      throw new FirestoreUnavailableError();
+    }
+    return;
+  }
+  if (isFirestoreInCooldown()) throw new FirestoreUnavailableError();
   if (globalThis.__mvFirestoreHydrated) return;
   if (globalThis.__mvHydrationPromise) return globalThis.__mvHydrationPromise;
 
   const run = (async () => {
     try {
       const fsDb = getFirestoreDb();
-      const bizSnap = await fsDb.collection("businesses").limit(1).get();
-      const usersSnap = await fsDb.collection("users").limit(1).get();
-
-      if (bizSnap.empty && usersSnap.empty) {
-        // First-time bootstrap: seed Cloud Firestore from existing DB
-        for (const t of TABLE_SYNC_ORDER) {
-          getDirtyTables().add(t);
-        }
-        await flushFirestoreSync(db);
-        globalThis.__mvFirestoreHydrated = true;
-        return;
-      }
-
-      const syncedHashes = getSyncedHashes();
+      const hydratedHashes = new Map<string, Map<string, string>>();
       const tableCols = new Map<string, string[]>();
       const allTableDocs = new Map<string, Array<Record<string, unknown>>>();
 
@@ -395,12 +360,13 @@ export async function ensureFirestoreHydrated(db: DatabaseSync): Promise<void> {
         const batchTables = TABLE_SYNC_ORDER.slice(i, i + HYDRATE_CONCURRENCY);
         await Promise.all(
           batchTables.map(async (table) => {
-            const snap = await fsDb.collection(table).get();
-            const docs = snap.docs.map((d) => ({ ...d.data() } as Record<string, unknown>));
-            allTableDocs.set(table, docs);
             const cols = db
               .prepare(`PRAGMA table_info(${table})`)
               .all() as Array<{ name: string }>;
+            if (cols.length === 0) return;
+            const snap = await fsDb.collection(table).get();
+            const docs = snap.docs.map((d) => d.data() as Record<string, unknown>);
+            allTableDocs.set(table, docs);
             tableCols.set(
               table,
               cols.map((c) => c.name)
@@ -427,7 +393,7 @@ export async function ensureFirestoreHydrated(db: DatabaseSync): Promise<void> {
           if (docs.length > 0) {
             const placeholders = cols.map(() => "?").join(", ");
             const insertStmt = db.prepare(
-              `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`
+              `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders}) RETURNING *`
             );
 
             for (const doc of docs) {
@@ -437,17 +403,18 @@ export async function ensureFirestoreHydrated(db: DatabaseSync): Promise<void> {
                 if (typeof v === "boolean") return v ? 1 : 0;
                 return v as string | number | null;
               });
-              insertStmt.run(...vals);
-
-              const docId = encodeDocId(doc[pkCol]);
+              // Compare against SQLite values after type conversion and schema changes.
+              const stored = insertStmt.get(...vals) as Record<string, unknown>;
+              const docId = encodeDocId(stored[pkCol]);
               if (docId) {
-                hashMap.set(docId, hashRow(sanitizeDocForFirestore(doc)));
+                hashMap.set(docId, hashRow(sanitizeDocForFirestore(stored)));
               }
             }
           }
-          syncedHashes.set(table, hashMap);
+          hydratedHashes.set(table, hashMap);
         }
         db.exec("COMMIT");
+        globalThis.__mvSyncedHashes = hydratedHashes;
         getDirtyTables().clear();
       } catch (err) {
         db.exec("ROLLBACK");
@@ -461,6 +428,7 @@ export async function ensureFirestoreHydrated(db: DatabaseSync): Promise<void> {
       globalThis.__mvFirestoreHydrated = true;
     } catch (err) {
       triggerFirestoreCooldown(err);
+      throw new FirestoreUnavailableError();
     } finally {
       globalThis.__mvHydrationPromise = undefined;
     }
@@ -481,18 +449,10 @@ export interface MigrationReport {
 
 export async function migrateSqliteToFirestore(
   db: DatabaseSync,
-  options: { dryRun?: boolean; sourceDbPath?: string } = {}
+  options: { dryRun?: boolean; backup?: () => string } = {}
 ): Promise<MigrationReport> {
   const dryRun = Boolean(options.dryRun);
-  let backupPath: string | null = null;
-
-  if (!dryRun && options.sourceDbPath && fs.existsSync(options.sourceDbPath)) {
-    const backupDir = path.join(path.dirname(options.sourceDbPath), "backups");
-    fs.mkdirSync(backupDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    backupPath = path.join(backupDir, `mera-vyapar-${stamp}.db`);
-    fs.copyFileSync(options.sourceDbPath, backupPath);
-  }
+  const backupPath = dryRun ? null : options.backup?.() ?? null;
 
   let totalSourceRows = 0;
   let totalMigratedDocs = 0;

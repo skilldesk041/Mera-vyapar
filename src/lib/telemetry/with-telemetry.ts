@@ -1,3 +1,4 @@
+import { FirestoreUnavailableError } from "../firestore-sync";
 import { randomUUID, createHash } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
@@ -124,13 +125,13 @@ export function withTelemetry<TArgs extends unknown[]>(
 
       return response;
     } catch (err) {
-      statusCode = 500;
+      statusCode = err instanceof FirestoreUnavailableError ? 503 : 500;
       errorClass = err instanceof Error ? err.name : "UnhandledError";
       errorMessage = err instanceof Error ? err.message : String(err);
       ctx.errors.push(errorMessage);
       return NextResponse.json(
-        { error: "Internal server error", requestId },
-        { status: 500, headers: { "X-Request-Id": requestId, "X-Trace-Id": traceId } }
+        { error: statusCode === 503 ? "Database temporarily unavailable" : "Internal server error", requestId },
+        { status: statusCode, headers: { "X-Request-Id": requestId, "X-Trace-Id": traceId } }
       );
     } finally {
       const durationMs = performance.now() - startedAtMs;

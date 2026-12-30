@@ -62,6 +62,10 @@ async function _POST(req: Request) {
     }
 
     const email = decoded.email.toLowerCase();
+    const firebaseUserId = `fb_${decoded.uid}`;
+    if (process.env.NODE_ENV === "production" && email === "demo@meravyapar.in") {
+      return NextResponse.json({ error: "Demo access is disabled." }, { status: 403 });
+    }
     const displayName =
       body.name?.trim() ||
       (typeof decoded.name === "string" ? decoded.name.trim() : "") ||
@@ -74,16 +78,21 @@ async function _POST(req: Request) {
       .prepare("SELECT id, name, email FROM users WHERE email = ?")
       .get(email) as { id: string; name: string; email: string } | undefined;
 
+    // Linking an existing local account requires proof of email ownership.
+    if (user && user.id !== firebaseUserId && decoded.email_verified !== true) {
+      return NextResponse.json({ error: "Verify your email before linking this account." }, { status: 403 });
+    }
+
     let businessId: string | undefined;
     let isNewUser = false;
 
     if (!user) {
       isNewUser = true;
-      const userId = `fb_${decoded.uid}`;
+      const userId = firebaseUserId;
       businessId = `biz_${crypto.randomUUID()}`;
       const memberId = `mem_${crypto.randomUUID()}`;
       const bizName = body.businessName?.trim() || `${displayName}'s Business`;
-      const plan = body.plan === "pro" ? "pro" : "free";
+      const plan = "free";
 
       db.exec("BEGIN");
       try {

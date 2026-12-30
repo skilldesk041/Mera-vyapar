@@ -191,32 +191,6 @@ export function LoginForm() {
     }
   }
 
-  async function handleDemoLogin() {
-    if (loading) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: "demo@meravyapar.in",
-          password: "Demo@1234",
-        }),
-      });
-      const data = (await res.json()) as { error?: string; redirectTo?: string };
-      if (!res.ok) {
-        setError(data.error ?? "Demo sign-in failed.");
-        return;
-      }
-      window.location.assign(data.redirectTo ?? "/dashboard");
-    } catch {
-      setError("Unable to reach server.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   return (
     <form onSubmit={handleFirebaseLogin} className="mt-6 space-y-4">
       {error && (

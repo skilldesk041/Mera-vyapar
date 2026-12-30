@@ -21,8 +21,11 @@ async function _POST(req: NextRequest) {
     }
 
     const body = (await req.json()) as Record<string, unknown>;
-    await hydrateDbFromFirestore();
     const action = String(body.action || "");
+    if (!["register_company", "company_admin_login", "company_shop_login"].includes(action)) {
+      return NextResponse.json({ error: "Unsupported company auth action." }, { status: 400 });
+    }
+    await hydrateDbFromFirestore();
     const rememberMe = Boolean(body.rememberMe);
 
     if (action === "register_company") {
@@ -76,7 +79,7 @@ async function _POST(req: NextRequest) {
       });
     }
 
-    if (action === "company_shop_login") {
+    {
       const res = authenticateCompanyShop({
         companyCode: String(body.companyCode || ""),
         shopOrEmployeeId: String(body.shopOrEmployeeId || ""),
@@ -89,8 +92,6 @@ async function _POST(req: NextRequest) {
         redirectTo: res.redirectTo,
       });
     }
-
-    return NextResponse.json({ error: "Unsupported company auth action." }, { status: 400 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Authentication failed.";
     const isAuthErr =

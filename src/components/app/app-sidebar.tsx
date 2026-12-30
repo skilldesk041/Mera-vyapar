@@ -97,13 +97,6 @@ export function AppSidebar({
     }
   }, [pathname]);
 
-  useEffect(() => {
-    for (const item of visibleItems) {
-      router.prefetch(item.href);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
-
   const sidebarContent = (isMobile: boolean) => {
     const isCompact = !isMobile && collapsed;
     const activePath = pendingHref || pathname;
@@ -186,7 +179,7 @@ export function AppSidebar({
                 >
                   <Link
                     href={item.href}
-                    prefetch
+                    prefetch={false}
                     onClick={() => {
                       setPendingHref(item.href);
                       setInventoryOpen((prev) => !prev);
@@ -222,7 +215,7 @@ export function AppSidebar({
                 <Link
                   key={item.href}
                   href={item.href}
-                  prefetch
+                  prefetch={false}
                   onClick={() => {
                     setPendingHref(item.href);
                     if (isMobile) onCloseMobile();
@@ -274,7 +267,7 @@ export function AppSidebar({
                               <Link
                                 key={sub.href}
                                 href={sub.href}
-                                prefetch
+                                prefetch={false}
                                 onClick={() => {
                                   setPendingHref("/inventory");
                                   if (isMobile) onCloseMobile();

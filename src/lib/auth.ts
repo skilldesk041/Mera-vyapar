@@ -1,11 +1,11 @@
 import crypto from "node:crypto";
+import { cache } from "react";
+import { setTelemetryActor } from "./telemetry/context";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import { initializeBusinessAccounting } from "./accounting-engine";
 import { getDb, hydrateDbFromFirestore, syncDbToFirestore } from "./db";
-import { hydrateSingleSessionFromFirestore } from "./firestore-sync";
-import { isFirestoreConfigured } from "./firestore-admin";
+import { checkRemoteSession, shouldAutoSyncFirestore } from "./firestore-sync";
 import {
   type BusinessRole,
   type Permission,
@@ -85,7 +85,7 @@ export function verifySignedSessionToken(rawCookie: string): SignedSessionPayloa
     const parsed = JSON.parse(
       Buffer.from(b64, "base64url").toString("utf8")
     ) as SignedSessionPayload;
-    if (!parsed || parsed.sid !== sid || Date.now() > parsed.exp) {
+    if (!parsed || parsed.sid !== sid || !Number.isFinite(parsed.exp) || Date.now() >= parsed.exp) {
       return null;
     }
     return parsed;
@@ -136,6 +136,9 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 
 export function createSession(userId: string, activeBusinessId: string): string {
   const db = getDb();
+  if (process.env.NODE_ENV === "production" && userId === "usr_demo_owner") {
+    throw new Error("Demo access is disabled.");
+  }
   const sessionId = `ses_${crypto.randomUUID()}`;
   const expiresAt = new Date(
     Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000
@@ -167,7 +170,7 @@ export async function setSessionCookie(sessionId: string, rememberMe = true) {
        JOIN users u ON u.id = s.user_id
        JOIN businesses b ON b.id = s.active_business_id
        JOIN business_members m ON m.business_id = b.id AND m.user_id = u.id AND COALESCE(m.is_active, 1) = 1
-       WHERE s.id = ?`
+       WHERE s.id = ? AND COALESCE(b.verification_status, 'verified') NOT IN ('suspended', 'rejected')`
     )
     .get(sessionId) as
     | {
@@ -191,36 +194,30 @@ export async function setSessionCookie(sessionId: string, rememberMe = true) {
     exp: Date.now() + maxAge * 1000,
   });
 
+  await syncDbToFirestore();
   cookieStore.set(
     SESSION_COOKIE_NAME,
     cookieValue,
     buildSessionCookieOptions(isHttps, maxAge, origin)
   );
-  try {
-    await syncDbToFirestore();
-  } catch (err) {
-    console.warn("[auth] setSessionCookie Firestore sync skipped:", err);
-  }
 }
 
 export async function clearSessionCookie() {
   const cookieStore = await cookies();
   const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  const sessionId = raw?.split(".")[0];
+  const sessionId = raw && verifySignedSessionToken(raw)?.sid;
+  cookieStore.delete(SESSION_COOKIE_NAME);
   if (sessionId) {
+    await hydrateDbFromFirestore();
     const db = getDb();
     db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
-    try {
-      await syncDbToFirestore();
-    } catch (err) {
-      console.warn("[auth] clearSessionCookie Firestore sync skipped:", err);
-    }
+    await syncDbToFirestore();
   }
-  cookieStore.delete(SESSION_COOKIE_NAME);
 }
 
+const checkSessionForRender = cache(checkRemoteSession);
+
 export async function getSessionContext(): Promise<SessionContext | null> {
-  await hydrateDbFromFirestore();
   const cookieStore = await cookies();
   const rawCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!rawCookie) return null;
@@ -228,9 +225,11 @@ export async function getSessionContext(): Promise<SessionContext | null> {
   const verified = verifySignedSessionToken(rawCookie);
   if (!verified) return null;
 
+  const warmInstance = globalThis.__mvFirestoreHydrated;
+  await hydrateDbFromFirestore();
   const sessionId = verified.sid;
   const db = getDb();
-  let row = db
+  const row = db
     .prepare(
       `SELECT s.id as session_id, s.active_business_id, s.expires_at,
               u.id as user_id, u.name as user_name, u.email as user_email
@@ -249,70 +248,16 @@ export async function getSessionContext(): Promise<SessionContext | null> {
       }
     | undefined;
 
-  if (!row && process.env.VERCEL && isFirestoreConfigured()) {
-    const hydratedFromFs = await hydrateSingleSessionFromFirestore(db, sessionId);
-    if (hydratedFromFs) {
-      row = db
-        .prepare(
-          `SELECT s.id as session_id, s.active_business_id, s.expires_at,
-                  u.id as user_id, u.name as user_name, u.email as user_email
-           FROM sessions s
-           JOIN users u ON u.id = s.user_id
-           WHERE s.id = ?`
-        )
-        .get(sessionId) as typeof row;
-    }
-  }
-
-  if (!row) {
-    // Only allow cross-container hydration on ephemeral serverless environments (Vercel)
-    // when the user record does not yet exist in this container's SQLite file.
-    if (!process.env.VERCEL) return null;
-    const verified = verifySignedSessionToken(rawCookie);
-    if (!verified) return null;
-
-    const existingUser = db
-      .prepare("SELECT id FROM users WHERE id = ?")
-      .get(verified.uid);
-    if (existingUser) {
-      // User exists in this DB, so the session was explicitly deleted/revoked.
-      return null;
-    }
-
-    // Cross-container sync for Vercel Serverless ephemeral SQLite
-    db.prepare(
-      "INSERT OR IGNORE INTO users (id, name, email, password_hash) VALUES (?, ?, ?, ?)"
-    ).run(verified.uid, verified.un, verified.ue, "synced_session");
-    db.prepare(
-      "INSERT OR IGNORE INTO businesses (id, name, currency) VALUES (?, ?, ?)"
-    ).run(verified.bid, verified.bn, verified.cur || "INR");
-    db.prepare(
-      "INSERT OR IGNORE INTO business_members (id, business_id, user_id, role, is_active) VALUES (?, ?, ?, ?, 1)"
-    ).run(`mem_${verified.uid}_${verified.bid}`, verified.bid, verified.uid, verified.role || "staff");
-    initializeBusinessAccounting(db, verified.bid);
-    const expIso = new Date(verified.exp).toISOString();
-    db.prepare(
-      "INSERT OR IGNORE INTO sessions (id, user_id, active_business_id, expires_at) VALUES (?, ?, ?, ?)"
-    ).run(verified.sid, verified.uid, verified.bid, expIso);
-
-    row = {
-      session_id: verified.sid,
-      active_business_id: verified.bid,
-      expires_at: expIso,
-      user_id: verified.uid,
-      user_name: verified.un,
-      user_email: verified.ue,
-    };
-  }
-
-  if (new Date(row.expires_at).getTime() <= Date.now()) {
+  if (!row || row.user_id !== verified.uid || row.active_business_id !== verified.bid) return null;
+  if (process.env.NODE_ENV === "production" && row.user_id === "usr_demo_owner") return null;
+  if (!Number.isFinite(Date.parse(row.expires_at)) || Date.parse(row.expires_at) <= Date.now()) {
     db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
     return null;
   }
 
   const memberships = db
     .prepare(
-      `SELECT b.id, b.name, b.gstin, b.plan,
+      `SELECT m.id AS member_id, b.id, b.name, b.gstin, b.plan,
               COALESCE(b.currency, 'INR') as currency,
               COALESCE(b.allow_negative_stock, 0) as allow_negative_stock,
               COALESCE(b.subscription_plan, 'none') as subscription_plan,
@@ -325,49 +270,35 @@ export async function getSessionContext(): Promise<SessionContext | null> {
        LEFT JOIN company_branches cb ON cb.shop_business_id = b.id
        WHERE m.user_id = ?
          AND COALESCE(m.is_active, 1) = 1
+         AND COALESCE(b.verification_status, 'verified') NOT IN ('suspended', 'rejected')
          AND (COALESCE(b.account_model, 'standalone') != 'company_shop' OR COALESCE(cb.status, 'inactive') = 'active')
        ORDER BY b.created_at ASC`
     )
-    .all(row.user_id) as Array<{
-    id: string;
-    name: string;
-    gstin: string | null;
-    plan: string;
-    currency: string;
-    allow_negative_stock: number;
-    subscription_plan: string;
-    subscription_status: string;
-    trial_ends_at: string | null;
-    plan_expires_at: string | null;
-    role: BusinessRole;
-  }>;
+    .all(row.user_id) as Array<BusinessSummaryInfo & { member_id: string }>;
 
-  if (memberships.length === 0) return null;
-
-  const businesses = memberships.map((b) => Object.freeze({ ...b }));
-  const activeBusiness =
-    businesses.find((b) => b.id === row.active_business_id) ?? businesses[0];
-
-  if (activeBusiness.id !== row.active_business_id) {
-    db.prepare("UPDATE sessions SET active_business_id = ? WHERE id = ?").run(
-      activeBusiness.id,
-      row.session_id
-    );
+  let activeBusiness: BusinessSummaryInfo | undefined;
+  const businesses: BusinessSummaryInfo[] = [];
+  for (const { member_id: membershipId, ...summary } of memberships) {
+    const business = Object.freeze(summary);
+    if (business.id === row.active_business_id) {
+      if (warmInstance && shouldAutoSyncFirestore() && (process.env.VERCEL || process.env.NODE_ENV === "production")) {
+        const valid = await checkSessionForRender(sessionId, row.user_id, business.id, membershipId, business.role);
+        if (!valid) return null;
+      }
+      activeBusiness = business;
+    }
+    businesses.push(business);
   }
+  if (!activeBusiness) return null;
 
-  try {
-    const { setTelemetryActor } = require("./telemetry/context") as typeof import("./telemetry/context");
-    setTelemetryActor({
-      userId: row.user_id,
-      businessId: activeBusiness.id,
-      userRole: activeBusiness.role,
-      sessionId: row.session_id,
-      authResult: "authenticated",
-      tenantIsolationResult: "verified",
-    });
-  } catch {
-    // Ignore if telemetry context is not active
-  }
+  setTelemetryActor({
+    userId: row.user_id,
+    businessId: activeBusiness.id,
+    userRole: activeBusiness.role,
+    sessionId: row.session_id,
+    authResult: "authenticated",
+    tenantIsolationResult: "verified",
+  });
 
   return Object.freeze({
     sessionId: row.session_id,

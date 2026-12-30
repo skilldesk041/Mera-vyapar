@@ -1,6 +1,6 @@
 import { withTelemetry } from "@/lib/telemetry/with-telemetry";
 import QRCode from "qrcode";
-import { getDb, withFirestoreFlush } from "@/lib/db";
+import { getDb, syncDbToFirestore, withFirestoreFlush } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { assertPermission, getSessionContext } from "@/lib/auth";
 import { ensureInvoiceVerificationToken } from "@/lib/invoice-verification-service";
@@ -37,6 +37,7 @@ async function _GET(
     .get(ctx.activeBusiness.id) as Record<string, unknown> | undefined;
 
   const verificationToken = ensureInvoiceVerificationToken(ctx.activeBusiness.id, id);
+  await syncDbToFirestore();
   const reqHost = _req.headers.get("x-forwarded-host") || _req.headers.get("host");
   const reqProto = _req.headers.get("x-forwarded-proto") || (reqHost?.includes("localhost") ? "http" : "https");
   const origin = reqHost ? `${reqProto}://${reqHost}` : getSiteUrl();

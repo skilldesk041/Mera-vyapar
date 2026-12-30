@@ -1,4 +1,7 @@
 import { withTelemetry } from "@/lib/telemetry/with-telemetry";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { getFirestoreDb } from "@/lib/firestore-admin";
+import { shouldAutoSyncFirestore } from "@/lib/firestore-sync";
 import { NextResponse } from "next/server";
 import {
   createSession,
@@ -14,13 +17,34 @@ async function _POST(req: Request) {
     const email = body.email?.trim().toLowerCase();
     const password = body.password ?? "";
 
-    if (!email || !password) {
+    if (!email || email.length > 254 || typeof password !== "string" || !password || password.length > 1024) {
       return NextResponse.json(
         { error: "Email and password are required." },
         { status: 400 }
       );
     }
 
+    const limit = checkRateLimit(`auth:login:${getClientIp(req)}`, 25, 60_000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: "Too many login attempts. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } }
+      );
+    }
+    if (process.env.NODE_ENV === "production" && email === "demo@meravyapar.in") {
+      return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
+    }
+    // Reject bad credentials with one indexed lookup before loading the SQLite snapshot.
+    let authenticatedId: string | undefined;
+    if (shouldAutoSyncFirestore() && (process.env.NODE_ENV === "production" || !globalThis.__mvFirestoreHydrated)) {
+      const match = await getFirestoreDb().collection("users").where("email", "==", email)
+        .select("id", "password_hash").limit(1).get();
+      const account = match.docs[0]?.data();
+      if (!account?.id || !account.password_hash || !verifyPassword(password, account.password_hash)) {
+        return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
+      }
+      authenticatedId = account.id;
+    }
     await hydrateDbFromFirestore();
     const db = getDb();
     const user = db
@@ -29,7 +53,7 @@ async function _POST(req: Request) {
       | { id: string; name: string; email: string; password_hash: string }
       | undefined;
 
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    if (!user || (authenticatedId ? authenticatedId !== user.id : !verifyPassword(password, user.password_hash))) {
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 }

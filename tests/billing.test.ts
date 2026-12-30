@@ -5,6 +5,7 @@ import { getDb } from "../src/lib/db";
 import {
   activateFreeTrial,
   completeRazorpayPayment,
+  handleRazorpayWebhook,
   getSubscriptionState,
   verifyRazorpaySignature,
   verifyRazorpayWebhookSignature,
@@ -64,7 +65,7 @@ describe("Mera Vyapar Razorpay Subscription & 7-Day Free Trial", () => {
     assert.equal(expired.needsPlanSelection, true);
   });
 
-  it("verifies Razorpay HMAC-SHA256 signatures and activates ₹499 Starter vs ₹999 Pro plans", () => {
+  it("verifies Razorpay HMAC-SHA256 signatures and activates ₹499 Starter vs ₹999 Pro plans", async (t) => {
     const orderId = `order_${suffix}`;
     const paymentId = `pay_${suffix}`;
     const validSig = crypto
@@ -81,8 +82,8 @@ describe("Mera Vyapar Razorpay Subscription & 7-Day Free Trial", () => {
       false
     );
 
-    assert.throws(() => {
-      completeRazorpayPayment(
+    await assert.rejects(async () => {
+      await completeRazorpayPayment(
         bizId,
         userId,
         userName,
@@ -97,7 +98,41 @@ describe("Mera Vyapar Razorpay Subscription & 7-Day Free Trial", () => {
     }, /Invalid Razorpay payment signature/i);
 
     // Activate ₹499 Starter (Without GST)
-    const starter = completeRazorpayPayment(
+    const createOrder = db.prepare(
+      `INSERT INTO subscription_payments
+       (id, business_id, user_id, plan_id, amount_paise, currency, razorpay_order_id, status)
+       VALUES (?, ?, ?, ?, ?, 'INR', ?, 'created')`
+    );
+    const payment = {
+      planId: "starter_499" as const,
+      razorpay_order_id: orderId,
+      razorpay_payment_id: paymentId,
+      razorpay_signature: validSig,
+    };
+    await assert.rejects(() => completeRazorpayPayment(bizId, userId, userName, payment, testSecret), /Unknown subscription order/);
+    createOrder.run(crypto.randomUUID(), bizId, userId, "starter_499", 49900, orderId);
+    await assert.rejects(() => completeRazorpayPayment(bizId, userId, userName,
+      { ...payment, planId: "pro_999" }, testSecret), /does not match/);
+    await assert.rejects(() => completeRazorpayPayment("other", userId, userName, payment, testSecret), /does not match/);
+
+    const oldKeyId = process.env.RAZORPAY_KEY_ID;
+    process.env.RAZORPAY_KEY_ID = "rzp_test_mock";
+    t.after(() => {
+      if (oldKeyId === undefined) delete process.env.RAZORPAY_KEY_ID;
+      else process.env.RAZORPAY_KEY_ID = oldKeyId;
+    });
+    let captured = false;
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      const id = url.split("/").pop();
+      const first = id === paymentId;
+      return Response.json({
+        id, order_id: first ? orderId : orderId2, currency: "INR",
+        amount: first ? 49900 : 99900, status: captured ? "captured" : "authorized", captured,
+      });
+    });
+    await assert.rejects(() => completeRazorpayPayment(bizId, userId, userName, payment, testSecret), /capture/);
+    captured = true;
+    const starter = await completeRazorpayPayment(
       bizId,
       userId,
       userName,
@@ -116,13 +151,14 @@ describe("Mera Vyapar Razorpay Subscription & 7-Day Free Trial", () => {
 
     // Upgrade to ₹999 Pro (With GST)
     const orderId2 = `order2_${suffix}`;
-    const paymentId2 = `pay2_${suffix}`;
+    const paymentId2 = `pay_2_${suffix}`;
     const validSig2 = crypto
       .createHmac("sha256", testSecret)
       .update(`${orderId2}|${paymentId2}`)
       .digest("hex");
 
-    const pro = completeRazorpayPayment(
+    createOrder.run(crypto.randomUUID(), bizId, userId, "pro_999", 99900, orderId2);
+    const pro = await completeRazorpayPayment(
       bizId,
       userId,
       userName,
@@ -137,6 +173,19 @@ describe("Mera Vyapar Razorpay Subscription & 7-Day Free Trial", () => {
     assert.equal(pro.plan, "pro_999");
     assert.equal(pro.status, "active");
     assert.equal(pro.gstAllowed, true);
+    const sendWebhook = (amount: number) => {
+      const body = JSON.stringify({
+        event: "payment.captured",
+        payload: { payment: { entity: {
+          id: paymentId, order_id: orderId, amount, currency: "INR", status: "captured",
+        } } },
+      });
+      const signature = crypto.createHmac("sha256", testSecret).update(body).digest("hex");
+      return handleRazorpayWebhook(body, signature, testSecret);
+    };
+    assert.throws(() => sendWebhook(1), /amount or currency mismatch/);
+    sendWebhook(49900);
+    assert.equal(getSubscriptionState(bizId).plan, "pro_999");
 
     // Webhook signature verification
     const payload = JSON.stringify({ event: "payment.captured" });

@@ -444,7 +444,7 @@ export function verifyRazorpaySignature(params: {
   return crypto.timingSafeEqual(a, b);
 }
 
-export function completeRazorpayPayment(
+export async function completeRazorpayPayment(
   businessId: string,
   userId: string,
   userName: string,
@@ -455,8 +455,9 @@ export function completeRazorpayPayment(
     razorpay_signature: string;
   },
   secretOverride?: string
-): SubscriptionState {
-  const secret = secretOverride || getRazorpayCredentials().keySecret;
+): Promise<SubscriptionState> {
+  const credentials = getRazorpayCredentials();
+  const secret = secretOverride || credentials.keySecret;
   if (!secret) {
     throw new RazorpayConfigError();
   }
@@ -472,58 +473,87 @@ export function completeRazorpayPayment(
     throw new Error("Invalid Razorpay payment signature. Verification failed.");
   }
 
-  const plan = SUBSCRIPTION_PLANS[input.planId];
-  if (!plan) {
-    throw new Error("Invalid subscription plan.");
+  const order = findSubscriptionOrder(input.razorpay_order_id);
+  if (order.business_id !== businessId || order.user_id !== userId || order.plan_id !== input.planId) {
+    throw new Error("Subscription order does not match this account or plan.");
   }
+  if (order.status === "paid" && order.razorpay_payment_id === input.razorpay_payment_id) {
+    return getSubscriptionState(businessId);
+  }
+  if (order.status !== "created") throw new Error("Order already processed or closed.");
+  if (!credentials.keyId) throw new RazorpayConfigError();
 
+  const paymentId = input.razorpay_payment_id;
+  if (!/^pay_[a-zA-Z0-9_-]+$/.test(paymentId)) throw new Error("Invalid payment ID.");
+  const auth = Buffer.from(`${credentials.keyId}:${secret}`).toString("base64");
+  const response = await fetch(`https://api.razorpay.com/v1/payments/${paymentId}`, {
+    headers: { Authorization: `Basic ${auth}` },
+    signal: AbortSignal.timeout(10_000),
+    cache: "no-store",
+    redirect: "error",
+  });
+  if (!response.ok) throw new Error("Could not confirm payment with Razorpay.");
+  const payment = await response.json();
+  if (payment.id !== paymentId || payment.order_id !== input.razorpay_order_id ||
+      payment.amount !== order.amount_paise || payment.currency !== order.currency ||
+      payment.status !== "captured" || payment.captured !== true) {
+    throw new Error("Payment capture, order or amount could not be confirmed.");
+  }
+  // A webhook may have settled the order while the gateway request was in flight.
+  return activateOrder(findSubscriptionOrder(input.razorpay_order_id), userName, input);
+}
+
+interface SubscriptionOrder {
+  id: string;
+  business_id: string;
+  user_id: string;
+  plan_id: PaidPlanId;
+  status: string;
+  amount_paise: number;
+  currency: string;
+  billing_cycle: BillingCycle;
+  razorpay_payment_id: string | null;
+}
+
+function findSubscriptionOrder(orderId: string): SubscriptionOrder {
+  const order = getDb().prepare(
+    `SELECT id, business_id, user_id, plan_id, status, amount_paise, currency,
+            billing_cycle, razorpay_payment_id
+       FROM subscription_payments WHERE razorpay_order_id = ?`
+  ).get(orderId) as SubscriptionOrder | undefined;
+  if (!order || !["starter_499", "pro_999"].includes(order.plan_id) || order.amount_paise <= 0) {
+    throw new Error("Unknown subscription order.");
+  }
+  return order;
+}
+
+function activateOrder(
+  order: SubscriptionOrder,
+  userName: string,
+  input: { planId: PaidPlanId; razorpay_payment_id: string; razorpay_signature?: string }
+): SubscriptionState {
+  const { business_id: businessId, user_id: userId } = order;
+  if (order.status === "paid" && order.razorpay_payment_id === input.razorpay_payment_id) {
+    return getSubscriptionState(businessId);
+  }
+  if (order.status !== "created") throw new Error("Order already processed or closed.");
+
+  const plan = SUBSCRIPTION_PLANS[order.plan_id];
+  const months = { monthly: 1, quarterly: 3, half_yearly: 6, annual: 12 }[order.billing_cycle || "monthly"];
   const now = new Date();
-  const expires = new Date(now.getTime() + plan.durationDays * 24 * 60 * 60 * 1000);
-  const startIso = now.toISOString();
-  const endIso = expires.toISOString();
-
+  const endIso = new Date(now.getTime() + plan.durationDays * months * 86_400_000).toISOString();
   const db = getDb();
   db.exec("BEGIN");
   try {
-    const existing = db
-      .prepare(
-        "SELECT id FROM subscription_payments WHERE business_id = ? AND razorpay_order_id = ? LIMIT 1"
-      )
-      .get(businessId, input.razorpay_order_id) as { id: string } | undefined;
-
-    if (existing) {
-      db.prepare(
-        `UPDATE subscription_payments
-         SET razorpay_payment_id = ?, razorpay_signature = ?, status = 'paid',
-             period_start = ?, period_end = ?
-         WHERE id = ?`
-      ).run(
-        input.razorpay_payment_id,
-        input.razorpay_signature,
-        startIso,
-        endIso,
-        existing.id
-      );
-    } else {
-      db.prepare(
-        `INSERT INTO subscription_payments (
-           id, business_id, user_id, plan_id, amount_paise, currency,
-           razorpay_order_id, razorpay_payment_id, razorpay_signature,
-           status, period_start, period_end
-         ) VALUES (?, ?, ?, ?, ?, 'INR', ?, ?, ?, 'paid', ?, ?)`
-      ).run(
-        `sub_${crypto.randomUUID()}`,
-        businessId,
-        userId,
-        input.planId,
-        plan.amountPaise,
-        input.razorpay_order_id,
-        input.razorpay_payment_id,
-        input.razorpay_signature,
-        startIso,
-        endIso
-      );
-    }
+    const result = db.prepare(
+      `UPDATE subscription_payments
+       SET razorpay_payment_id = ?, razorpay_signature = ?, status = 'paid',
+           period_start = ?, period_end = ?
+       WHERE id = ? AND status = 'created'
+         AND NOT EXISTS (SELECT 1 FROM subscription_payments WHERE razorpay_payment_id = ? AND status = 'paid')`
+    ).run(input.razorpay_payment_id, input.razorpay_signature ?? null, now.toISOString(),
+      endIso, order.id, input.razorpay_payment_id);
+    if (result.changes !== 1) throw new Error("Payment already processed.");
 
     db.prepare(
       `UPDATE businesses
@@ -598,45 +628,27 @@ export function handleRazorpayWebhook(
         entity?: {
           id?: string;
           order_id?: string;
-          notes?: { businessId?: string; userId?: string; planId?: PaidPlanId };
+          amount?: number;
+          currency?: string;
+          status?: string;
         };
       };
     };
   };
 
   if (event.event === "payment.captured" || event.event === "order.paid") {
-    const payEntity = event.payload?.payment?.entity;
-    const businessId = payEntity?.notes?.businessId;
-    const planId = payEntity?.notes?.planId;
-    const orderId = payEntity?.order_id;
-    const paymentId = payEntity?.id;
-    if (businessId && planId && orderId && paymentId) {
-      const db = getDb();
-      const plan = SUBSCRIPTION_PLANS[planId];
-      if (plan) {
-        const now = new Date();
-        const endIso = new Date(
-          now.getTime() + plan.durationDays * 24 * 60 * 60 * 1000
-        ).toISOString();
-        db.prepare(
-          `UPDATE subscription_payments
-           SET razorpay_payment_id = ?, status = 'paid', period_start = ?, period_end = ?
-           WHERE business_id = ? AND razorpay_order_id = ?`
-        ).run(paymentId, now.toISOString(), endIso, businessId, orderId);
-        db.prepare(
-          `UPDATE businesses
-           SET subscription_plan = ?, subscription_status = 'active', plan = ?,
-               plan_expires_at = ?, gst_enabled = ?
-           WHERE id = ?`
-        ).run(
-          planId,
-          planId === "pro_999" ? "pro" : "starter",
-          endIso,
-          plan.gstAllowed ? 1 : 0,
-          businessId
-        );
-      }
+    const payment = event.payload?.payment?.entity;
+    if (!payment?.id || !payment.order_id || payment.status !== "captured") {
+      throw new Error("Missing captured payment.");
     }
+    const order = findSubscriptionOrder(payment.order_id);
+    if (payment.amount !== order.amount_paise || payment.currency !== order.currency) {
+      throw new Error("Payment amount or currency mismatch.");
+    }
+    activateOrder(order, "Razorpay webhook", {
+      planId: order.plan_id,
+      razorpay_payment_id: payment.id,
+    });
   }
 
   return { received: true, event: event.event || "unknown" };

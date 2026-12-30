@@ -37,7 +37,7 @@ async function _POST(req: Request) {
     const businessName = body.businessName?.trim();
     const email = body.email?.trim().toLowerCase();
     const password = body.password ?? "";
-    const plan = body.plan === "pro" ? "pro" : "free";
+    const plan = "free";
 
     if (!name || !businessName || !email || password.length < 6) {
       return NextResponse.json(

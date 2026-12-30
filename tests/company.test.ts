@@ -112,7 +112,7 @@ describe("Mera Vyapar Merchant Admin & Multi-Shop Ecosystem", () => {
       city: "Pune",
       state: "Maharashtra",
       assignedWarehouseId: warehouseId,
-      employeeId: `EMP1-${suffix}`,
+      employeeId: "PUNE" + crypto.randomInt(1000, 10000),
       password: "Shop1@Password",
     });
 
@@ -127,7 +127,7 @@ describe("Mera Vyapar Merchant Admin & Multi-Shop Ecosystem", () => {
       city: "Mumbai",
       state: "Maharashtra",
       assignedWarehouseId: warehouseId,
-      employeeId: `EMP2-${suffix}`,
+      employeeId: "SHOP" + crypto.randomInt(1000, 10000),
       password: "Shop2@Password",
     });
     branch2ShopBizId = b2.shopBusinessId;

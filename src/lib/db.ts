@@ -2157,7 +2157,9 @@ export function getDb(): DatabaseSync {
     }
     const db = new DatabaseSync(DB_PATH);
     initSchema(db);
-    seedDemoData(db);
+    if (process.env.NODE_ENV === "development" && !process.env.VERCEL) {
+      seedDemoData(db);
+    }
     globalThis.__mvDb = wrapDbForFirestoreSync(db);
   }
   return globalThis.__mvDb;
@@ -2177,13 +2179,6 @@ export async function withFirestoreFlush<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } finally {
-    try {
-      await syncDbToFirestore();
-    } catch (err) {
-      console.warn(
-        "[FirestoreSync] flush skipped:",
-        err instanceof Error ? err.message : err
-      );
-    }
+    await syncDbToFirestore();
   }
 }

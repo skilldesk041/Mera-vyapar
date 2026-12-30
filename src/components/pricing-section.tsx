@@ -1,30 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { loadPublicCatalog, type LivePlan } from "@/lib/public-catalog-client";
 import Link from "next/link";
 import { ArrowRight, Check, Sparkles } from "lucide-react";
 import { SITE_CONFIG } from "@/config/site";
 import { MotionReveal } from "./motion-primitives";
 
-interface LivePlan {
-  id: string;
-  slug: string;
-  name: string;
-  short_description: string;
-  badge: string;
-  monthly_price: number;
-  is_recommended: number;
-  gst_enabled?: number;
-  gst_rate?: number;
-}
-
 export function PricingSection() {
   const [livePlans, setLivePlans] = useState<LivePlan[] | null>(null);
 
   useEffect(() => {
-    fetch("/api/public/plans", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { plans?: LivePlan[] } | null) => {
+    loadPublicCatalog()
+      .then((json) => {
         if (json?.plans && json.plans.length > 0) {
           setLivePlans(json.plans);
         }

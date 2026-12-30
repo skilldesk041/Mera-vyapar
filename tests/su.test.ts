@@ -29,19 +29,29 @@ describe("Mera Vyapar Super Admin (/su) & Razorpay Config", () => {
     }
   });
 
-  it("enforces two-step Super Admin authentication (Email/Password -> Secret PIN)", () => {
+  it("enforces two-step Super Admin authentication (Email/Password -> Secret PIN)", (t) => {
+    const original = { ...process.env };
+    t.after(() => { process.env = original; });
+    const email = "admin@example.test";
+    const password = "test-only-password";
+    const pin = "test-only-pin";
+    process.env.SUPERADMIN_EMAIL = email;
+    process.env.SUPERADMIN_PASSWORD = password;
+    delete process.env.SUPERADMIN_SECRET_PIN;
+    assert.throws(() => verifySuperAdminStep1(email, password), /required/);
+    process.env.SUPERADMIN_SECRET_PIN = pin;
     assert.throws(() => {
-      verifySuperAdminStep1("vinkalp041@gmail.com", "WrongPass");
+      verifySuperAdminStep1(email, "WrongPass");
     }, /Invalid Super Admin/i);
 
-    const challenge = verifySuperAdminStep1("vinkalp041@gmail.com", "Vinkal@123");
+    const challenge = verifySuperAdminStep1(email, password);
     assert.ok(challenge.includes("."));
 
     assert.throws(() => {
       verifySuperAdminPin(challenge, "WRONGPIN");
     }, /Invalid Secret PIN/i);
 
-    const sessionToken = verifySuperAdminPin(challenge, "GLTPP2290D");
+    const sessionToken = verifySuperAdminPin(challenge, pin);
     assert.ok(sessionToken.includes("."));
   });
 

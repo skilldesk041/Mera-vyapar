@@ -104,15 +104,25 @@ export function SuPortalClient({
 
   useEffect(() => {
     if (!sessionEmail || activeSection !== "tickets") return;
+    const controller = new AbortController();
+    let pending = false;
     const timer = setInterval(() => {
-      fetch("/api/su/control")
+      if (document.hidden || pending) return;
+      pending = true;
+      fetch("/api/su/control", { signal: controller.signal })
         .then((r) => (r.ok ? r.json() : null))
         .then((json) => {
           if (json && json.plans) setSnapshot(json);
         })
-        .catch(() => {});
-    }, 10000);
-    return () => clearInterval(timer);
+        .catch(() => {})
+        .finally(() => {
+          pending = false;
+        });
+    }, 30000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
   }, [sessionEmail, activeSection]);
 
   function showToast(type: "ok" | "err", msg: string) {

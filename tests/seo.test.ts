@@ -55,12 +55,13 @@ describe("Mera Vyapar Enterprise SEO Architecture", () => {
     });
 
     const updated = buildPageMetadata("/pricing");
-    assert.equal(updated.title, customTitle);
+    assert.deepEqual(updated.title, { absolute: customTitle });
 
     // Restore original title
     saveSeoPageMeta(actor, {
       slug: "/pricing",
-      title: String(original.title),
+      title: typeof original.title === "object" && original.title && "absolute" in original.title
+        ? original.title.absolute : String(original.title),
       description: String(original.description),
     });
   });

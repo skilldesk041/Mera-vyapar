@@ -68,7 +68,7 @@ const TABS: Array<{ id: SubView; label: string; icon: React.ReactNode }> = [
 export function MonitoringCenter() {
   const [view, setView] = useState<SubView>("overview");
   const [range, setRange] = useState<TimeRange>("1h");
-  const [refreshSec, setRefreshSec] = useState<number>(60);
+  const [refreshSec, setRefreshSec] = useState<number>(0);
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -168,10 +168,10 @@ export function MonitoringCenter() {
             onChange={(e) => setRefreshSec(Number(e.target.value))}
             className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
           >
-            <option value={60}>Auto: 60s (Default)</option>
+            <option value={60}>Auto: 60s</option>
             <option value={30}>Auto: 30s</option>
             <option value={15}>Auto: 15s</option>
-            <option value={0}>Manual Refresh</option>
+            <option value={0}>Manual Refresh (Default)</option>
           </select>
 
           <button

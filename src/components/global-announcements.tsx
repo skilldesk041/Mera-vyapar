@@ -1,18 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { loadPublicCatalog, type AnnouncementItem } from "@/lib/public-catalog-client";
 import Link from "next/link";
 import { Megaphone, Sparkles, X } from "lucide-react";
-
-interface AnnouncementItem {
-  id: string;
-  title: string;
-  message: string;
-  type: string;
-  placement: string;
-  cta_label?: string | null;
-  cta_href?: string | null;
-}
 
 export function GlobalAnnouncements({ scope }: { scope: "public" | "app" }) {
   const [items, setItems] = useState<AnnouncementItem[]>([]);
@@ -20,9 +11,8 @@ export function GlobalAnnouncements({ scope }: { scope: "public" | "app" }) {
   const [dismissedPopupId, setDismissedPopupId] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/public/plans", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { announcements?: AnnouncementItem[] } | null) => {
+    loadPublicCatalog()
+      .then((json) => {
         if (json?.announcements) {
           setItems(json.announcements);
         }

@@ -42,7 +42,15 @@ async function main() {
 
   const report = await migrateSqliteToFirestore(db, {
     dryRun,
-    sourceDbPath: DB_PATH,
+    backup: () => {
+      const backupDir = path.join(path.dirname(DB_PATH), "backups");
+      fs.mkdirSync(backupDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const target = path.join(backupDir, `mera-vyapar-${stamp}.db`);
+      // Include committed WAL pages in the backup.
+      db.prepare("VACUUM INTO ?").run(target);
+      return target;
+    },
   });
 
   console.log("Migration Report:");

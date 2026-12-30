@@ -36,7 +36,7 @@ async function _POST(req: NextRequest) {
       );
     }
 
-    const subscription = completeRazorpayPayment(
+    const subscription = await completeRazorpayPayment(
       ctx.activeBusiness.id,
       ctx.user.id,
       ctx.user.name,

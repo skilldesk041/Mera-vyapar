@@ -7,7 +7,7 @@ function sha256(val: string): string {
   return crypto.createHash("sha256").update(val).digest("hex");
 }
 
-function normalizePhone(phone: string): string {
+export function normalizePhone(phone: string): string {
   const digits = phone.replace(/\D/g, "");
   return digits.length > 10 ? digits.slice(-10) : digits;
 }
@@ -89,6 +89,10 @@ export function getPublicInvoiceVerification(token: string): PublicVerificationS
     )
     .get(token) as Record<string, unknown> | undefined;
 
+  return summarizeInvoice(token, row);
+}
+
+export function summarizeInvoice(token: string, row?: Record<string, unknown>): PublicVerificationSummary {
   if (!row) {
     return {
       valid: false,
@@ -175,10 +179,7 @@ export function manualLookupPublicInvoice(
   return getPublicInvoiceVerification(token);
 }
 
-// In-memory test hook map only used during automated tests
-const lastTestOtpBySession = new Map<string, string>();
-
-export function requestInvoiceOtp(token: string, phone: string): {
+export function requestInvoiceOtp(token: string, phone: string, deliver?: (phone: string, otp: string) => void): {
   sent: boolean;
   message: string;
   testOtp?: string;
@@ -244,8 +245,8 @@ export function requestInvoiceOtp(token: string, phone: string): {
     expiresAt
   );
 
-  if (process.env.NODE_ENV === "test" || process.env.VITEST || process.argv.some((a) => a.includes("test"))) {
-    lastTestOtpBySession.set(token, otp);
+  if (deliver) deliver(normInput, otp);
+  else if (process.env.NODE_ENV === "test") {
     return { ...genericOk, testOtp: otp };
   }
 
@@ -269,7 +270,7 @@ export function verifyInvoiceOtp(token: string, phone: string, otp: string) {
     )
     .get(token, sha256(normPhone)) as Record<string, unknown> | undefined;
 
-  if (!session) {
+  if (!session || Number(session.verified) === 1) {
     throw new Error("Invalid or expired OTP.");
   }
   if (Number(session.attempts || 0) >= 5) {
@@ -292,12 +293,13 @@ export function verifyInvoiceOtp(token: string, phone: string, otp: string) {
 
   const accessToken = crypto.randomBytes(24).toString("base64url");
   const accessExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-  db.prepare(
+  const updated = db.prepare(
     `UPDATE invoice_otp_sessions
      SET verified = 1, access_token = ?, access_expires_at = ?
-     WHERE id = ?`
+     WHERE id = ? AND verified = 0`
   ).run(accessToken, accessExpiresAt, String(session.id));
 
+  if (updated.changes !== 1) throw new Error("Invalid or expired OTP.");
   return { accessToken, expiresAt: accessExpiresAt };
 }
 

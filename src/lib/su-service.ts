@@ -6,21 +6,20 @@ import { getDb } from "./db";
 const SU_SESSION_COOKIE = "mv_su_session";
 
 function getSuCredentials() {
-  const isProd = process.env.NODE_ENV === "production";
   const email = process.env.SUPERADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.SUPERADMIN_PASSWORD;
   const pin = process.env.SUPERADMIN_SECRET_PIN;
 
-  if (isProd && (!email || !password || !pin)) {
+  if (!email || !password || !pin) {
     throw new Error(
-      "SUPERADMIN_EMAIL, SUPERADMIN_PASSWORD, and SUPERADMIN_SECRET_PIN are required in production."
+      "SUPERADMIN_EMAIL, SUPERADMIN_PASSWORD, and SUPERADMIN_SECRET_PIN are required for super-admin access."
     );
   }
 
   return {
-    email: email || "vinkalp041@gmail.com",
-    password: password || "Vinkal@123",
-    pin: pin || "GLTPP2290D",
+    email,
+    password,
+    pin,
     signingSecret: getSessionSigningSecret(),
   };
 }
@@ -82,7 +81,7 @@ export function verifySuperAdminStep1(email: string, password: string): string {
 export function verifySuperAdminPin(challengeToken: string, pin: string): string {
   const creds = getSuCredentials();
   const payload = verifyToken(challengeToken, creds.signingSecret);
-  if (!payload || payload.kind !== "su_challenge") {
+  if (!payload || payload.kind !== "su_challenge" || payload.email !== creds.email) {
     throw new Error("Challenge expired. Please sign in with email & password again.");
   }
   if (!safeEqual(pin.trim(), creds.pin)) {
@@ -123,8 +122,8 @@ export async function getSuperAdminSession(): Promise<{ email: string } | null> 
   if (!token) return null;
   const creds = getSuCredentials();
   const payload = verifyToken(token, creds.signingSecret);
-  if (!payload || payload.kind !== "su_session") return null;
-  return { email: String(payload.email || creds.email) };
+  if (!payload || payload.kind !== "su_session" || payload.email !== creds.email) return null;
+  return { email: creds.email };
 }
 
 function maskSecret(val: string | undefined | null): string {

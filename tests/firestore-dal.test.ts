@@ -25,9 +25,11 @@ function loadEnvLocal() {
   }
 }
 
-loadEnvLocal();
+// Live reads and writes must be explicitly requested for a dedicated test project.
+const enabled = process.env.ENABLE_FIRESTORE_IN_TESTS === "1";
+if (enabled) loadEnvLocal();
 
-describe("Cloud Firestore Multi-Tenant DAL & Reconciliation", () => {
+describe("Cloud Firestore Multi-Tenant DAL & Reconciliation", { skip: !enabled }, () => {
   const testCol = "mv_test_tenant_isolation";
   const suffix = crypto.randomUUID().slice(0, 8);
   const bizA = `biz_fs_a_${suffix}`;
@@ -45,8 +47,10 @@ describe("Cloud Firestore Multi-Tenant DAL & Reconciliation", () => {
 
   after(async () => {
     const fsDb = getFirestoreDb();
-    await fsDb.collection(testCol).doc(docA).delete().catch(() => {});
-    await fsDb.collection(testCol).doc(docB).delete().catch(() => {});
+    const batch = fsDb.batch();
+    batch.delete(fsDb.collection(testCol).doc(docA));
+    batch.delete(fsDb.collection(testCol).doc(docB));
+    await batch.commit();
   });
 
   it("writes, reads, lists, and enforces strict tenant isolation in live Cloud Firestore", async () => {
